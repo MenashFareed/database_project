@@ -1,0 +1,31 @@
+services:
+  benchmark:
+    profiles: [benchmark]
+    build:
+      context: .
+      dockerfile: benchmarks/Dockerfile
+    environment:
+      AUCTIONLAB_CONNECT_RUNNER: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./results:/workspace/database_project/results
+    command: python -m benchmarks.run_experiments --preset quick
+  analysis:
+    profiles: [benchmark]
+    build:
+      context: .
+      dockerfile: benchmarks/Dockerfile
+    volumes:
+      - ./results:/workspace/database_project/results
+    command: python -m benchmarks.analyse_results
+  locust:
+    profiles: [load-ui]
+    build:
+      context: .
+      dockerfile: benchmarks/Dockerfile
+    ports:
+      - "127.0.0.1:${LOCUST_PORT:-8089}:8089"
+    depends_on:
+      api:
+        condition: service_healthy
+    command: locust -f benchmarks/locust_ui.py --host http://api:8000 --web-port 8089

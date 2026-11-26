@@ -1,0 +1,43 @@
+services:
+  test:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: test
+    environment:
+      DATABASE_URL: postgresql://auctionlab:${POSTGRES_PASSWORD:-auctionlab-local}@postgres:5432/auctionlab
+      REDIS_URL: redis://redis:6379/0
+      AUCTIONLAB_TEST_BASE_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+      closure:
+        condition: service_started
+    volumes:
+      - ./test-results:/reports
+    command:
+      - pytest
+      - -q
+      - --junitxml=/reports/pytest.xml
+      - tests/unit
+      - tests/integration
+      - tests/concurrency
+      - tests/reliability
+    profiles: [test]
+
+  browser-test:
+    build:
+      context: .
+      dockerfile: tests/e2e/Dockerfile
+    environment:
+      AUCTIONLAB_TEST_BASE_URL: http://proxy
+    depends_on:
+      proxy:
+        condition: service_started
+      closure:
+        condition: service_started
+    shm_size: 1gb
+    volumes:
+      - ./test-results:/reports
+    command: [pytest, -q, --junitxml=/reports/browser.xml, /app/e2e]
+    profiles: [test]

@@ -14,7 +14,7 @@ export function Room() {
 }
 
 function AuctionRoom({id}: {id: string}) {
-  const {auction, history, connection, error, paused, setPaused} = useAuctionRoom(id);
+  const {auction, history, connection, error, paused, setPaused, sync} = useAuctionRoom(id);
   const {data: users} = useResource(api.users);
   const {session, signIn, signOut} = useSession();
   const now = useNow();
@@ -31,7 +31,7 @@ function AuctionRoom({id}: {id: string}) {
       return;
     }
     if (pending || !auction) return;
-    if (value == null || value <= 0) {
+    if (value == null || value <= 0 || value > 1_000_000_000_000) {
       setNotice({text: 'Enter a valid bid amount with up to two decimal places.', success: false});
       return;
     }
@@ -49,6 +49,11 @@ function AuctionRoom({id}: {id: string}) {
         signOut();
         signIn();
       }
+      if (result.outcome === 'service_unavailable') {
+        setAmount((value / 100).toFixed(2));
+        setNotice({text: 'The bid response was interrupted. Submit the same amount to safely retry.', success: false});
+        return;
+      }
       retry.current = undefined;
       if (success) setAmount('');
     } catch (err) {
@@ -56,6 +61,7 @@ function AuctionRoom({id}: {id: string}) {
         signOut();
         signIn();
       }
+      if (!(err instanceof ApiError) || err.status >= 500) setAmount((value / 100).toFixed(2));
       setNotice({text: err instanceof ApiError && err.status < 500 ? err.message : 'The bid response was interrupted. Submit the same amount to safely retry.', success: false});
     } finally {
       setPending(false);
@@ -115,6 +121,7 @@ function AuctionRoom({id}: {id: string}) {
           <h2 id="bid-history"><History size={19}/> Bid history</h2>
           <button className="button secondary" onClick={() => setPaused(!paused)}>{paused ? 'Reconnect viewer' : 'Disconnect viewer'}</button>
         </div>
+        {!paused && sync && <p className="sync-summary muted">Last reconnect: {sync.replayed} {sync.replayed === 1 ? 'event' : 'events'} replayed, {sync.skipped} {sync.skipped === 1 ? 'event' : 'events'} covered by the snapshot.</p>}
         {history.length ? <div className="table-scroll"><table><thead><tr><th>Sequence</th><th>Bidder</th><th>Amount</th><th>Accepted at</th></tr></thead><tbody>
           {history.map(event => <tr key={event.sequence}><td className="mono">{event.sequence}</td><td>{person(event.bidder_id)}</td><td>{money(event.amount_cents)}</td><td>{new Date(event.occurred_at_ms).toLocaleTimeString()}</td></tr>)}
         </tbody></table></div> : <p className="muted">There are no accepted bids yet.</p>}

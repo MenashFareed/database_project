@@ -27,7 +27,7 @@ export function Create() {
     const starting = cents(fields.starting);
     const increment = cents(fields.increment);
     const duration = Number(fields.duration);
-    if (starting == null || increment == null || increment <= 0 || !Number.isInteger(duration) || duration <= 0) {
+    if (starting == null || increment == null || increment <= 0 || starting + increment > 1_000_000_000_000 || !Number.isInteger(duration) || duration <= 0 || duration > 2_592_000) {
       setError('Enter valid prices, a positive increment and a whole number of seconds.');
       return;
     }
@@ -59,12 +59,12 @@ export function Create() {
           setFields(item ? {...defaults, name: item.name, description: item.description, category: item.category, starting: item.starting_price_cents == null ? '' : (item.starting_price_cents / 100).toFixed(2), increment: item.minimum_increment_cents == null ? defaults.increment : (item.minimum_increment_cents / 100).toFixed(2)} : defaults);
         }}><option value="">Custom item</option>{items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
         <label>Item name<input required maxLength={120} value={fields.name} onChange={event => updateField('name', event.target.value)} placeholder="e.g. Studio headphones"/></label>
-        <label>Description<textarea required rows={4} maxLength={2000} value={fields.description} onChange={event => updateField('description', event.target.value)} placeholder="Describe the item for bidders"/></label>
+        <label>Description<textarea required rows={4} maxLength={1500} value={fields.description} onChange={event => updateField('description', event.target.value)} placeholder="Describe the item for bidders"/></label>
         <label>Category<input required maxLength={60} value={fields.category} onChange={event => updateField('category', event.target.value)} placeholder="e.g. Audio"/></label>
         <div className="form-row">
           <label>Starting price ($)<input required inputMode="decimal" value={fields.starting} onChange={event => updateField('starting', event.target.value)} placeholder="0.00"/></label>
           <label>Minimum increment ($)<input required inputMode="decimal" value={fields.increment} onChange={event => updateField('increment', event.target.value)}/></label>
-          <label>Duration (seconds)<input required type="number" min={1} step={1} value={fields.duration} onChange={event => updateField('duration', event.target.value)}/></label>
+          <label>Duration (seconds)<input required type="number" min={1} max={2592000} step={1} value={fields.duration} onChange={event => updateField('duration', event.target.value)}/></label>
         </div>
         {error && <p className="notice error" role="alert">{error}</p>}
         <button className="button primary" disabled={pending || session?.user.role !== 'admin'}><Plus size={17}/>{pending ? 'Publishing…' : 'Publish auction'}</button>

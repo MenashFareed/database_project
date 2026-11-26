@@ -11,6 +11,7 @@ const readingLabels: Record<string, string> = {
   p95_ms: 'P95 HTTP latency (ms)', p99_ms: 'P99 HTTP latency (ms)', database_ack_p95_ms: 'P95 database acknowledgement (ms)',
   websocket_p95_ms: 'P95 WebSocket delivery (ms)', recovery_seconds: 'Recovery time (s)',
   missing_acknowledged: 'Missing acknowledged bids', duplicate_archive_records: 'Duplicate archive records',
+  mean_system_cpu_percent: 'Mean system CPU (%)', mean_system_memory_mib: 'Mean system memory (MiB)',
 };
 
 const dimensions = new Set(['id', 'run_id', 'clients', 'seed', 'repetition', 'started', 'warmup', 'seconds', 'duration']);
@@ -21,13 +22,25 @@ export function Experiments() {
   const {data, loading, error} = useResource(api.experiments, 20000);
   const [engine, setEngine] = useState('all');
   const [contention, setContention] = useState('all');
+  const [scenario, setScenario] = useState('all');
+  const [persistence, setPersistence] = useState('all');
+  const [delivery, setDelivery] = useState('all');
+  const [traffic, setTraffic] = useState('all');
   const [metric, setMetric] = useState('requests_per_second');
   const [selected, setSelected] = useState<Experiment>();
-  const measurements = useMemo(() => [...new Set((data ?? [])
+  const options = (dimension: string) => [...new Set((data ?? []).map(run => text(run[dimension])).filter(value => value !== '—'))];
+  const rows = useMemo(() => (data ?? []).filter(run => (
+    (engine === 'all' || run.engine === engine) &&
+    (contention === 'all' || run.contention === contention) &&
+    (scenario === 'all' || run.scenario === scenario) &&
+    (persistence === 'all' || run.persistence === persistence) &&
+    (delivery === 'all' || run.event_mode === delivery) &&
+    (traffic === 'all' || run.traffic === traffic)
+  )), [data, engine, contention, scenario, persistence, delivery, traffic]);
+  const measurements = useMemo(() => [...new Set(rows
     .flatMap(run => Object.entries(run).flatMap(([key, value]) => typeof value === 'number' && !dimensions.has(key) ? [key] : [])))],
-    [data]);
+    [rows]);
   const current = measurements.includes(metric) ? metric : measurements[0];
-  const rows = (data ?? []).filter(run => (engine === 'all' || run.engine === engine) && (contention === 'all' || run.contention === contention));
   const points = current ? rows.filter(run => typeof run[current] === 'number').slice(0, 96).map((run, index) => ({
     run: run.id ?? run.run_id ?? `Run ${index + 1}`, label: run.clients == null ? `#${index + 1}` : `${run.clients} · #${index + 1}`,
     Redis: run.engine === 'redis' ? run[current] : undefined,
@@ -45,6 +58,10 @@ export function Experiments() {
       <div className="market-controls research-filters">
         <label>Engine <select value={engine} onChange={event => {setEngine(event.target.value); setSelected(undefined)}}><option value="all">All engines</option><option value="redis">Redis</option><option value="postgres">PostgreSQL</option></select></label>
         <label>Contention <select value={contention} onChange={event => {setContention(event.target.value); setSelected(undefined)}}><option value="all">All contention</option><option value="high">High</option><option value="low">Low</option></select></label>
+        <label>Scenario <select value={scenario} onChange={event => {setScenario(event.target.value); setSelected(undefined)}}><option value="all">All scenarios</option>{options('scenario').map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label>
+        <label>Traffic <select value={traffic} onChange={event => {setTraffic(event.target.value); setSelected(undefined)}}><option value="all">All traffic</option>{options('traffic').map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label>
+        <label>Persistence <select value={persistence} onChange={event => {setPersistence(event.target.value); setSelected(undefined)}}><option value="all">All persistence</option>{options('persistence').map(value => <option key={value} value={value}>{label(value)}</option>)}</select></label>
+        <label>Event mode <select value={delivery} onChange={event => {setDelivery(event.target.value); setSelected(undefined)}}><option value="all">All events</option>{options('event_mode').map(value => <option key={value} value={value}>{eventLabel(value) === '—' ? label(value) : eventLabel(value)}</option>)}</select></label>
         {!!measurements.length && <label>Measurement <select value={current} onChange={event => setMetric(event.target.value)}>{measurements.map(key => <option key={key} value={key}>{readingLabels[key] ?? label(key)}</option>)}</select></label>}
       </div>
       <section className="panel panel-content">

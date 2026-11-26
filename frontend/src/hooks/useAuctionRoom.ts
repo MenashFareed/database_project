@@ -3,6 +3,10 @@ import { api } from '../services/api';
 import type { Auction, AuctionEvent, RoomMessage } from '../types';
 
 type Connection = 'connecting' | 'live' | 'reconnecting';
+interface Synchronization {
+  replayed: number;
+  skipped: number;
+}
 
 export function useAuctionRoom(id: string) {
   const [auction, setAuction] = useState<Auction>();
@@ -10,15 +14,14 @@ export function useAuctionRoom(id: string) {
   const [connection, setConnection] = useState<Connection>('connecting');
   const [error, setError] = useState('');
   const [paused, setPaused] = useState(false);
-  const sequence = useRef(0);
+  const [sync, setSync] = useState<Synchronization | null>(null);
+  const cursor = useRef<number | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     let socket: WebSocket | undefined;
     let retry: number | undefined;
     let watchdog: number | undefined;
     let attempt = 0;
-
-    let synchronized = false;
 
     function mergeHistory(events: AuctionEvent[]) {
       setHistory(previous => {
@@ -47,10 +50,12 @@ export function useAuctionRoom(id: string) {
       if (controller.signal.aborted) return;
       const url = new URL(`/ws/auctions/${id}`, location.href);
       url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      if (sequence.current) url.searchParams.set('after', String(sequence.current));
+      const resumeFrom = cursor.current;
+      if (resumeFrom != null) url.searchParams.set('after', String(resumeFrom));
       const ws = new WebSocket(url);
       socket = ws;
-      synchronized = false;
+      let synchronized = false;
+      let replayed = 0;
       const resetWatchdog = () => {
         window.clearTimeout(watchdog);
         watchdog = window.setTimeout(() => ws.close(), 50000);
@@ -68,8 +73,13 @@ export function useAuctionRoom(id: string) {
           return;
         }
         if (message.type === 'snapshot') {
-          if (message.auction.sequence !== sequence.current) void readSnapshot();
-          sequence.current = message.auction.sequence;
+          const sequence = message.auction.sequence;
+          if (sequence !== cursor.current) void readSnapshot();
+          if (!synchronized && resumeFrom != null) {
+            const skipped = Math.max(0, sequence - resumeFrom - replayed);
+            setSync({replayed, skipped});
+          }
+          cursor.current = sequence;
           synchronized = true;
           attempt = 0;
           setError('');
@@ -78,13 +88,14 @@ export function useAuctionRoom(id: string) {
         }
         if (message.type === 'event') {
           const event = message.event;
-          if (event.sequence <= sequence.current) return;
-          if (synchronized && event.sequence !== sequence.current + 1) {
+          if (cursor.current != null && event.sequence <= cursor.current) return;
+          if (cursor.current != null && event.sequence !== cursor.current + 1) {
             void readSnapshot();
             ws.close();
             return;
           }
-          sequence.current = event.sequence;
+          cursor.current = event.sequence;
+          if (!synchronized) replayed += 1;
           mergeHistory([event]);
           setAuction(previous => {
             if (!previous || event.sequence <= previous.sequence) return previous;
@@ -100,9 +111,13 @@ export function useAuctionRoom(id: string) {
         }
       };
       ws.onerror = () => ws.close();
-      ws.onclose = () => {
+      ws.onclose = event => {
         if (controller.signal.aborted) return;
         window.clearTimeout(watchdog);
+        if (event.code === 4404) {
+          setError('This auction is unavailable.');
+          return;
+        }
         setConnection('reconnecting');
         retry = window.setTimeout(connect, Math.min(15000, 500 * (2 ** Math.min(attempt, 5))));
         attempt += 1;
@@ -122,5 +137,5 @@ export function useAuctionRoom(id: string) {
       }
     };
   }, [id, paused]);
-  return {auction, history, connection, error, paused, setPaused};
+  return {auction, history, connection, error, paused, setPaused, sync};
 }

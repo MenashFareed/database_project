@@ -6,7 +6,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: {token?: string; body?: object; signal?: AbortSignal} = {}): Promise<T> {
+async function request<T>(path: string, options: {token?: string; body?: object; signal?: AbortSignal; bidOutcomes?: boolean} = {}): Promise<T> {
   const headers = new Headers();
   if (options.token) headers.set('Authorization', `Bearer ${options.token}`);
   if (options.body) headers.set('Content-Type', 'application/json');
@@ -17,9 +17,11 @@ async function request<T>(path: string, options: {token?: string; body?: object;
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
   const data = await response.json().catch(() => undefined);
-  if (response.ok || data?.outcome) return data as T;
+  if (data !== undefined && (response.ok || (options.bidOutcomes && typeof data?.outcome === 'string'))) return data as T;
+  if (response.ok) throw new ApiError(502, 'The API returned an invalid response.');
   const detail = data?.detail;
-  const message = typeof detail === 'string' ? detail
+  const message = typeof data?.message === 'string' ? data.message
+    : typeof detail === 'string' ? detail
     : Array.isArray(detail) && detail[0]?.msg ? detail[0].msg
     : `The API returned HTTP ${response.status}.`;
   throw new ApiError(response.status, message);
@@ -36,7 +38,7 @@ export const api = {
   bids: (id: string, signal?: AbortSignal) => request<AuctionEvent[]>(`/auctions/${id}/bids`, {signal}),
   create: (body: NewAuction, token: string) => request<Auction>('/auctions', {body, token}),
   bid: (id: string, amount_cents: number, request_id: string, token: string) =>
-    request<BidResult>(`/auctions/${id}/bid`, {token, body: {amount_cents, request_id}}),
+    request<BidResult>(`/auctions/${id}/bid`, {token, body: {amount_cents, request_id}, bidOutcomes: true}),
   experiments: (signal?: AbortSignal) => request<Experiment[]>('/experiments', {signal}),
   experiment: (id: string, signal?: AbortSignal) => request<Experiment>(`/experiments/${encodeURIComponent(id)}`, {signal}),
 };

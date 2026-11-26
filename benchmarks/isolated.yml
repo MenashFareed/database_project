@@ -1,0 +1,4 @@
+services:
+  archive:
+    # Failpoint containers must stop so pending deliveries and commits are observable.
+    restart: "no"

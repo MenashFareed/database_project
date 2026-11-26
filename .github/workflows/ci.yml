@@ -1,0 +1,53 @@
+name: AuctionLab checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  correctness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: postgres
+            events: streams
+          - engine: redis
+            events: streams
+          - engine: redis
+            events: pubsub
+    env:
+      APP_MODE: testing
+      BIDDING_ENGINE: ${{ matrix.engine }}
+      EVENT_MODE: ${{ matrix.events }}
+      COMPOSE_FILE: docker-compose.yml:docker-compose.test.yml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose
+        run: docker compose --profile test config --quiet
+      - name: Build API, test runner, and frontend with TypeScript checks
+        run: docker compose build api test proxy
+      - name: Lint Python
+        run: docker compose run --rm --no-deps test ruff check backend database tests benchmarks
+      - name: Run API, database and WebSocket tests
+        run: |
+          mkdir -p test-results
+          docker compose run --rm test
+      - name: Browser smoke test
+        if: matrix.engine == 'redis' && matrix.events == 'streams'
+        run: docker compose run --rm --build browser-test
+      - name: Capture local service logs
+        if: always()
+        run: |
+          mkdir -p test-results
+          docker compose logs --no-color > test-results/compose.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checks-${{ matrix.engine }}-${{ matrix.events }}
+          path: test-results/
+      - name: Stop temporary services
+        if: always()
+        run: docker compose --profile test down -v
