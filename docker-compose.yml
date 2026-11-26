@@ -1,0 +1,118 @@
+x-app: &app
+  image: auctionlab-api:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  environment: &app-environment
+    DATABASE_URL: postgresql://auctionlab:${POSTGRES_PASSWORD:-auctionlab-local}@postgres:5432/auctionlab
+    REDIS_URL: redis://redis:6379/0
+    BIDDING_ENGINE: ${BIDDING_ENGINE:-redis}
+    EVENT_MODE: ${EVENT_MODE:-streams}
+    REDIS_PERSISTENCE: ${REDIS_PERSISTENCE:-aof_everysec}
+    APP_MODE: ${APP_MODE:-development}
+    POOL_SIZE: ${POOL_SIZE:-16}
+    DEMO_TOKEN_SECRET: ${DEMO_TOKEN_SECRET:-auctionlab-local-demo-signing-key}
+    SEED_DEMO_AUCTIONS: ${SEED_DEMO_AUCTIONS:-1}
+    RESULTS_DIR: /app/results/processed
+    ARCHIVE_BATCH_SIZE: ${ARCHIVE_BATCH_SIZE:-100}
+    ARCHIVE_CLAIM_IDLE_MS: ${ARCHIVE_CLAIM_IDLE_MS:-5000}
+    ARCHIVE_FAILPOINT: ${ARCHIVE_FAILPOINT:-}
+  depends_on:
+    init:
+      condition: service_completed_successfully
+
+services:
+  postgres:
+    image: postgres:16.8-alpine
+    environment:
+      POSTGRES_DB: auctionlab
+      POSTGRES_USER: auctionlab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-auctionlab-local}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U auctionlab -d auctionlab"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  redis:
+    image: auctionlab-redis:7.4.2
+    build: infrastructure/redis
+    command: ["redis-server", "/usr/local/etc/redis/${REDIS_PERSISTENCE:-aof_everysec}.conf"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD, "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  init:
+    <<: *app
+    command: [python, -m, database.seed]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    volumes:
+      - processed-results:/app/results/processed
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  closure:
+    <<: *app
+    command: [python, -m, app.workers, closure]
+    restart: on-failure
+
+  archive:
+    <<: *app
+    command: [python, -m, app.workers, archive]
+    restart: on-failure
+
+  recovery:
+    <<: *app
+    command: [python, -m, app.workers, recovery]
+    restart: on-failure
+
+  proxy:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    healthcheck:
+      test: [CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 12
+
+  redis-insight:
+    image: redis/redisinsight:2.70
+    profiles: [tools]
+    ports:
+      - "127.0.0.1:${INSIGHT_PORT:-5540}:5540"
+    volumes:
+      - insight-data:/data
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
+  insight-data:
+  processed-results:
