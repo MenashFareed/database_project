@@ -29,6 +29,24 @@ def report(directory, rows, omitted, figures, comparisons):
                 "The paired CSV contains short quick-preset runs for pipeline verification. "
                 "Their ratios are too sensitive to startup, scheduling and transient load to support engine conclusions.", "",
             ])
+    reliability = [row for row in rows if row["experiment"] == "reliability"]
+    if reliability:
+        text.extend([
+            "## Reliability observations", "",
+            "| Run | Scenario | Policy | Replayed / missed | Missing / acknowledged | Duplicate archive rows |",
+            "|---|---|---|---:|---:|---:|",
+        ])
+        for row in reliability:
+            def fraction(numerator, denominator):
+                return f"{row[numerator]} / {row[denominator]}" if numerator in row and denominator in row else "—"
+
+            text.append(
+                f"| {row['id']} | {row['scenario']} | {row['persistence']} | "
+                f"{fraction('replayed_events', 'missed_events')} | "
+                f"{fraction('missing_acknowledged', 'acknowledged')} | "
+                f"{row.get('duplicate_archive_records', '—')} |"
+            )
+        text.append("")
     if figures:
         text.extend(["## Figures", "", *(f"- [{Path(name).stem.replace('_', ' ')}](../charts/{name})" for name in figures), ""])
     if omitted:

@@ -158,11 +158,22 @@ def analyse(root):
         if (directory / "backlog.json").exists():
             backlog_points.extend({"run_id": row["id"], **point} for point in read_json(directory / "backlog.json"))
         if (directory / "system.json").exists():
+            archive_samples = []
             for point in read_json(directory / "system.json"):
                 system = point.get("system", {})
-                archive = system.get("archive", system.get("archival", {}))
-                if isinstance(archive, dict) and isinstance(archive.get("lag_ms"), (float, int)):
-                    lag_points.append({"run_id": row["id"], "engine": row["engine"], "lag_ms": archive["lag_ms"]})
+                archive = system.get("archive", {})
+                if isinstance(archive, dict) and archive:
+                    archive_samples.append(archive)
+            if archive_samples and row["engine"] == "redis":
+                samples = pd.DataFrame(archive_samples)
+                if "lag_ms" in samples:
+                    lag = pd.to_numeric(samples["lag_ms"], errors="coerce").dropna()
+                    lag_points.extend({"run_id": row["id"], "engine": row["engine"], "lag_ms": value} for value in lag)
+                    if not lag.empty:
+                        row["sampled_archive_lag_p95_ms"] = float(lag.quantile(0.95))
+                for metric in ("backlog", "pending"):
+                    if metric in samples:
+                        row[f"peak_archive_{metric}"] = float(pd.to_numeric(samples[metric], errors="coerce").max())
         rows.append(row)
         payload = {key: (None if pd.isna(value) else value) for key, value in row.items()}
         write_json(processed / f"{row['id']}.json", payload)

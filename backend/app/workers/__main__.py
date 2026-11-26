@@ -41,14 +41,15 @@ class JsonFormatter(logging.Formatter):
 
 async def run_worker(worker: str) -> None:
     settings = Settings()
-    if worker != "closure" and settings.bidding_engine != "redis":
-        log.info("worker inactive for PostgreSQL engine", extra={"worker": worker})
-        return
-
     stopped = asyncio.Event()
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(signum, stopped.set)
+
+    if worker != "closure" and settings.bidding_engine != "redis":
+        log.info("worker inactive for PostgreSQL engine", extra={"worker": worker})
+        await stopped.wait()
+        return
 
     async with AsyncExitStack() as stack:
         pool = await open_pool(settings)

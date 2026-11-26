@@ -14,8 +14,9 @@ The runner uses newly named local Compose projects with separate networks and vo
 | `viewer` | Establish a cursor, disconnect, accept new bids, reconnect, and record missed, replayed, duplicate, and gapped sequences and current-state correctness. |
 | `archive` | Force a worker exit before commit and after commit but before acknowledgement. Compare the pending list and archived rows, restart normal consumption, and wait for the pending entries to drain. |
 | `backlog` | Stop archival, accept a fixed set of bids, restart archival, and sample pending, unarchived, and archived counts over time. |
+| `postgres` | Stop PostgreSQL, observe the retained Redis archive backlog, start PostgreSQL again, and verify the archive drains. |
 | `redis` | Journal externally acknowledged IDs, kill a Redis process while attempts continue, restart with the same isolated persistence volume, and compare Redis history against PostgreSQL. |
-| `full` | Run the viewer, archival, backlog, and Redis crash scenarios, testing each Redis persistence configuration for process failure. |
+| `full` | Run the viewer, archival, backlog, PostgreSQL outage, and Redis crash scenarios, testing each Redis persistence configuration for process failure. |
 
 Use `--event-mode streams` or `--event-mode pubsub` to isolate viewer behavior, and `--persistence` to select a Redis configuration for a targeted run. Check the manifest and metrics in `results/raw/` and the per-attempt JSONL acknowledgement journal for each Redis crash trial.
 

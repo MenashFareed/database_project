@@ -169,17 +169,23 @@ def postgres_unavailable(lab, client, admin, bidder, directory, *_):
     lab.compose("stop", "archive")
     auction = client.create(admin, "PostgreSQL outage")
     receipts = [accepted(client, auction, index, bidder) for index in range(1, 11)]
-    lab.compose("stop", "postgres")
-    lab.compose("start", "archive")
+    postgres = lab.container_id("postgres")
+    archive = lab.container_id("archive")
+    docker("stop", "--time", "3", postgres)
+    # Starting only the validated worker leaves the SQL service offline.
+    docker("start", archive)
     source = f"auction:{UUID(auction['id'])}:events"
     retained_count = int(lab.exec("redis", "redis-cli", "XLEN", source))
-    unavailable = client.http.get("/ready").status_code == 503
-    if retained_count != len(receipts) or not unavailable:
-        raise RuntimeError("Expected Redis to retain all accepted entries during a PostgreSQL readiness failure")
+    readiness = client.http.get("/ready").status_code
+    if retained_count != len(receipts) or readiness != 503:
+        raise RuntimeError(
+            f"PostgreSQL outage observed readiness HTTP {readiness} and {retained_count} surviving Redis entries "
+            f"for {len(receipts)} acknowledged bids"
+        )
     started = time.monotonic()
-    lab.compose("start", "postgres")
+    docker("start", postgres)
     wait_until(lambda: client.http.get("/ready").is_success, timeout=30)
-    lab.compose("start", "archive")
+    docker("start", archive)
     expected = {receipt["request_id"] for receipt in receipts}
 
     def drained():

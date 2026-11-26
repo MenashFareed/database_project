@@ -267,8 +267,13 @@ async def system_status(request: Request):
         """)
         workers = {row["worker"]: {**(row["detail"] or {}), "healthy": row["healthy"],
                                    "updated_at": row["updated_at"]} for row in rows}
-    archive = workers.get("archive", {"healthy": False})
-    recovery = workers.get("recovery", {"healthy": False})
+    inactive = {"healthy": False, "status": "inactive"}
+    if state.redis is None:
+        archive = inactive
+        recovery = inactive
+    else:
+        archive = workers.get("archive", {"healthy": False})
+        recovery = workers.get("recovery", {"healthy": False})
     if redis_ok and state.redis is not None:
         try:
             archive = {**archive, **await state.engine.archive_status()}

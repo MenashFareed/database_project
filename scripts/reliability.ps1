@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('viewer','archive','backlog','redis','full')][string]$Scenario = 'viewer',
+    [ValidateSet('viewer','archive','backlog','postgres','redis','full')][string]$Scenario = 'viewer',
     [ValidateSet('streams','pubsub')][string]$EventMode,
     [ValidateSet('none','rdb','aof_everysec','aof_always')][string]$Persistence
 )

@@ -146,6 +146,11 @@ class ComposeLab(AbstractContextManager):
             "docker": docker("version", "--format", "{{.Server.Version}}"),
             "host": json.loads(docker("info", "--format", '{"cpus":{{.NCPU}},"memory_bytes":{{.MemTotal}},"architecture":"{{.Architecture}}"}')),
             "postgres": self.exec("postgres", "postgres", "--version"),
+            "api_packages": json.loads(self.exec(
+                "api", "python", "-c",
+                'import json; from importlib.metadata import version; '
+                'print(json.dumps({n: version(n) for n in ("fastapi", "uvicorn", "psycopg", "redis")}))',
+            )),
             "postgres_settings": self.exec(
                 "postgres", "sh", "-ec",
                 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SHOW fsync; SHOW synchronous_commit; SHOW max_connections"',
