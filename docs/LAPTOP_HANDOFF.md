@@ -38,9 +38,11 @@ docker compose -f docker-compose.yml -f docker-compose.benchmark.yml run --rm --
 
 For a sustained hot-auction comparison, test 50, 75, 100, 125, 150, and 200 bidders with three repetitions, 30 seconds of warm-up, and 120 seconds measured. Repeat the spread tests at 250 and 499 with the same timing. Record CPU model, OS, Docker Desktop CPU/RAM allocation, power mode, and Locust worker count. Compare engines within this laptop before comparing across machines.
 
-## Raise the harness to 1000 bidders
+## Original plan to raise the harness to 1000 bidders
 
-The checkout still caps the runner at 499. The following changes are pending.
+This was the rollout plan when the handoff was written. The Windows procedure
+and current status are in [the methodology](EXPERIMENT_METHODOLOGY.md) and
+[implementation status](IMPLEMENTATION_STATUS.md).
 
 1. Let `database/seed.py` read a validated bidder count, defaulting to 499 for the demo. Seed through `bidder_1000` when requested.
 2. Pass the count from the trial through `benchmarks/lab.py` and `docker-compose.yml` to the `init` container before it seeds a fresh database. Seed the same roster for both engines.

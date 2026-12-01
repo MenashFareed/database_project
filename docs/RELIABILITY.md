@@ -16,9 +16,37 @@ The runner uses newly named local Compose projects with separate networks and vo
 | `backlog` | Stop archival, accept a fixed set of bids, restart archival, and sample pending, unarchived, and archived counts over time. |
 | `postgres` | Stop PostgreSQL, observe the retained Redis archive backlog, start PostgreSQL again, and verify the archive drains. |
 | `redis` | Journal externally acknowledged IDs, kill a Redis process while attempts continue, restart with the same isolated persistence volume, and compare Redis history against PostgreSQL. |
-| `full` | Run the viewer, archival, backlog, PostgreSQL outage, and Redis crash scenarios, testing each Redis persistence configuration for process failure. |
+| `postgres_crash` | Kill PostgreSQL in a PostgreSQL-only stack during the same journaled bid workload. Verify the recovered bid and event history, projection, and receipt replay, then confirm a new bid is accepted on that auction. |
+| `crashes` | Compare the four Redis profiles and synchronous PostgreSQL on fresh projects. Shuffle the five profiles within each repetition. |
+| `full` | Run the viewer, archival, backlog, PostgreSQL outage, and database process-crash scenarios. |
 
-Use `--event-mode streams` or `--event-mode pubsub` to isolate viewer behavior, and `--persistence` to select a Redis configuration for a targeted run. Check the manifest and metrics in `results/raw/` and the per-attempt JSONL acknowledgement journal for each Redis crash trial.
+Use `--event-mode streams` or `--event-mode pubsub` to isolate viewer behavior, and `--persistence` to select a Redis configuration for a targeted run. Check the manifest, metrics, and per-attempt JSONL acknowledgement journal for each database crash trial.
+
+The Windows commands below run separate performance and crash suites. The
+performance suite runs the four Redis policies and PostgreSQL synchronous WAL
+for each matched workload seed. The crash suite uses a paced single bidder and
+the same attempt sequence across policies. It holds the first ten bids before
+the tail starts and verifies a completed Redis snapshot at that point for RDB.
+Use a new crash results directory for each invocation.
+
+```powershell
+.\scripts\benchmark.ps1 -Preset durability -Clients 50 -Contention high -Repetitions 3 -Warmup 10 -Duration 35 -Label windows-durability
+.\scripts\reliability.ps1 -Scenario crashes -Repetitions 3 -Output results/reports/durability-crashes/raw
+.\scripts\analyse.ps1 -Results results/reports/durability-crashes
+```
+
+`crash.json` records the kill interval, the database readiness probe, the first
+accepted bid submitted to the same auction after termination if observed, and
+RDB snapshot evidence. Times start before the Docker kill command, so they
+include Docker startup and polling. A Redis auction fenced after restart has no
+same-auction bid resumption time. The PostgreSQL trial also records the recovered
+history before a receipt retry and a new acceptance probe. Viewers and other
+failure scenarios use their original workloads.
+
+The loss table reports the acknowledgements observed before the kill command
+separately from all acknowledgements. A PostgreSQL auction can accept new bids
+after restart, so the overall denominator includes bids that were not exposed
+to the crash.
 
 ## How to read recovery results
 

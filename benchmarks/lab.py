@@ -50,7 +50,9 @@ def write_json(path, value):
 
 
 class ComposeLab(AbstractContextManager):
-    def __init__(self, engine="redis", event_mode="streams", persistence="none"):
+    def __init__(self, engine="redis", event_mode="streams", persistence="none", bidder_count=499):
+        if not 1 <= bidder_count <= 1000:
+            raise ValueError("bidder_count must be between 1 and 1000")
         self.project = f"auctionlab-exp-{uuid4().hex[:12]}"
         self.network = f"{self.project}_default"
         self.env = {
@@ -58,8 +60,9 @@ class ComposeLab(AbstractContextManager):
             "APP_MODE": "benchmark",
             "BIDDING_ENGINE": engine,
             "EVENT_MODE": "streams" if event_mode == "sql" else event_mode,
-            "REDIS_PERSISTENCE": persistence,
+            "REDIS_PERSISTENCE": persistence if engine == "redis" else "none",
             "SEED_DEMO_AUCTIONS": "0",
+            "SEED_BIDDER_COUNT": str(bidder_count),
             "API_PORT": "0",
             "POOL_SIZE": "16",
             "ARCHIVE_BATCH_SIZE": "100",

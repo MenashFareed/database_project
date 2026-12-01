@@ -34,8 +34,63 @@ On Windows, run these commands from the repository root in PowerShell.
 .\scripts\benchmark.ps1 -Preset custom -Engine redis -Clients 50 -Contention low -Seed 2026
 .\scripts\benchmark.ps1 -Preset persistence
 .\scripts\benchmark.ps1 -Preset events
-.\scripts\analyse.ps1
 ```
+
+The PowerShell benchmark wrapper automatically analyzes each invocation into a new
+`results/reports/<label>-<timestamp>-<id>/` folder. It contains `raw/`, `processed/`,
+`charts/`, `reports/report.md`, and `suite.json`. The suite records host information,
+arguments, failures, and the Git revision; `source.patch` preserves tracked local
+changes. `untracked-files.txt` identifies additional source files that must be saved
+separately if relevant. Docker VM resources and service settings are recorded in
+individual manifests. Use `-MachineNotes` for Docker Desktop allocation, power mode,
+and other conditions that cannot be inferred reliably. Generated results are ignored
+by Git. To regenerate a named suite's report from its raw data, run
+`.\scripts\analyse.ps1 -Results results/reports/<suite-folder>` from the repository
+root. Add `-P95LimitMs` to reclassify the existing measurements at a different
+latency reference. With no arguments, `analyse.ps1` uses the top-level results
+directory.
+
+### Windows limit-testing sequence
+
+Start Docker Desktop in Linux container mode. Stop any running demo workload before
+measurement. Run the real-database regression suite first, then a short matched
+1,000-client smoke test. A successful smoke test is required before treating the
+expanded roster as verified on this machine.
+
+```powershell
+.\scripts\test.ps1
+.\scripts\benchmark.ps1 -Preset custom -ClientLevels 1000 -Contention high -Repetitions 1 -Warmup 4 -Duration 12 -Label smoke1000
+```
+
+Screen both workloads with one command (28 sequential trials). These short runs
+locate candidate boundaries; they do not establish a sustained capacity limit.
+Append `-Plan` to preview arguments without building images or creating results.
+
+```powershell
+.\scripts\benchmark.ps1 -Preset custom -ClientLevels 10,50,100,250,499,750,1000 -Contention high,low -Repetitions 1 -Warmup 4 -Duration 12 -Label screening
+```
+
+Confirm the observed transition using longer repeated trials. These example levels
+bracket the earlier laptop's hot-auction transition; adjust them after screening.
+
+```powershell
+.\scripts\benchmark.ps1 -Preset custom -ClientLevels 50,75,100,125,150,200 -Contention high -Repetitions 3 -Warmup 30 -Duration 120 -Label hot-confirmation
+.\scripts\benchmark.ps1 -Preset custom -ClientLevels 250,499,750,1000 -Contention low -Repetitions 3 -Warmup 30 -Duration 120 -Label spread-confirmation
+```
+
+Each invocation keeps both engines together and previous machines separate. Failed
+trials remain in the raw manifests, remaining trials continue, and analysis lists
+excluded runs; the wrapper exits with an error if any workload failed. An interruption
+may leave a manifest marked `running`; inspect it before reporting. Send the entire
+named folder for analysis, including failures. Use `arrivals.csv` to verify target
+concurrency and `metrics.json` to check generator CPU and observed duration.
+The default 250 ms HTTP p95 threshold is a working reference. Use `-P95LimitMs`
+to set the reference for a suite. The report and `processed/threshold_summary.csv`
+count steady trials whose HTTP p95 meets the reference, have zero observed system
+errors, and reach the target in every recorded arrival sample. The denominator
+includes failed or incomplete trials with manifests, so check the count against
+the planned repetitions. The report also shows expected rejections, accepted
+throughput, p99, and generator CPU per trial.
 
 On Linux or macOS, use `bash scripts/research.sh quick`, `bash scripts/research.sh full`, or `bash scripts/research.sh analyse`. The scripts wrap Docker Compose. The equivalent direct invocation for a quick run is:
 
@@ -62,9 +117,36 @@ bash scripts/research.sh analyse --results results/reports/stress
 
 On Windows, pass the same arguments after `benchmark python -m benchmarks.run_experiments` in the direct Compose command above. Replace the analysis service command with `analysis python -m benchmarks.analyse_results --results results/reports/stress`.
 
-These short trials screen for load levels worth retesting. Compare request and accepted-bid throughput with p95/p99 latency, errors, and expected bid rejections. A throughput plateau with increasing latency is evidence of saturation somewhere in the tested stack. Check active bidders against their target, request starts against completions, and CPU for the load generator, API, and database services before attributing a plateau to a database. The runner uses one Locust process and supports up to 499 distinct bidders. If the generator approaches one core or the sweep ends before throughput levels off, report the highest tested level and the bottleneck evidence available. Confirm any proposed service limit with longer trials near the boundary.
+These short trials screen for load levels worth retesting. Compare request and accepted-bid throughput with p95/p99 latency, errors, and expected bid rejections. A throughput plateau with increasing latency is evidence of saturation somewhere in the tested stack. Check active bidders against their target, request starts against completions, and CPU for the load generator, API, and database services before attributing a plateau to a database. The runner uses one Locust process and accepts up to 1,000 clients. It seeds max(499, clients) bidders identically for each engine and verifies every requested login before measurement. The demo still defaults to 499 bidders. See the implementation status for the measured Windows sweep. If the generator approaches one core or the sweep ends before throughput levels off, report the highest tested level and the bottleneck evidence available. Confirm any proposed service limit with longer trials near the boundary.
 
 Each trial writes a manifest and measured artifacts under `results/raw/<id>/`. Inspect runtime settings, environment details, status, and errors in the manifest. The analysis service reads completed runs to produce summaries in `results/processed/`, plots in `results/charts/`, and a report in `results/reports/`. Keep quick runs separate from data used for research conclusions. Use an empty raw output directory or filter by manifest when assembling evidence.
+
+## Concurrent watcher fan-out
+
+```powershell
+.\scripts\fanout.ps1 -Watchers 100 -Seconds 6 -Label windows-fanout-smoke -Verify
+.\scripts\fanout.ps1 -Watchers 100,500,1000 -Rate 5 -Seconds 12 -Repetitions 3 -Label windows-fanout
+```
+
+Each trial creates one auction on a fresh Compose project and opens the requested
+watchers before a two-second warm-up. One bidder schedules escalating offers at
+the same rate for all modes, including when a prior request still awaits a
+response. The two Redis modes use AOF `everysec`. PostgreSQL
+uses its existing polling gateway and synchronous WAL. The runner records bid
+start delay and actual accepted rate, so a delayed bidder cannot silently be
+treated as delivering the target load.
+
+The measurement runs through a two-second drain for accepted bid deliveries.
+Each accepted bid should reach each requested watcher once. Missing events,
+duplicates, out-of-order events, failed setups, and dropped connections remain
+in the output. `-Verify` returns an error for incomplete delivery or a bid start
+at least one interval late, and still saves the report. Percentiles measure
+database event time to receipt by the synthetic WebSocket client on the same
+Docker host. The clients connect directly to the API gateway, so the timing
+excludes browser rendering and the production reverse proxy. Docker samples
+capture gateway CPU and memory during the bid window.
+Reports, per-viewer summaries, bid timings, histograms, and Docker samples are
+stored under the unique suite directory in `results/reports/`.
 
 ## Measurements and interpretation
 
@@ -86,6 +168,14 @@ Keep raw output and manifests so a graph can be traced to individual trials. Sta
 | `rdb` | Snapshot after 15 seconds with at least one change, AOF disabled |
 | `aof_everysec` | AOF enabled, fsync every second, scheduled RDB disabled |
 | `aof_always` | AOF enabled, fsync on every write batch, scheduled RDB disabled |
+
+Use the `durability` preset to run these profiles and the `wal_sync` PostgreSQL
+baseline at the same load and seeds. The runner verifies PostgreSQL `fsync=on`
+and `synchronous_commit=on`, and records actual Redis settings and persistence
+counters before and after each trial. Compare the Redis `aof_always` and
+PostgreSQL `wal_sync` rows for the configurations that flush before
+acknowledgement. The process-crash procedure and its separate results are in
+[Failure and recovery experiments](RELIABILITY.md).
 
 Use fresh volumes when switching policies to prevent previous RDB or AOF files from influencing results. Verify actual settings with `CONFIG GET` and use Redis `INFO persistence` to inspect snapshot and rewrite state. Running on one host can introduce shared scheduling and caching, especially with Docker Desktop virtualization. HTTP end-to-end latency includes API and authentication costs. SQL event polling and Redis event push use different delivery strategies and affect the interpretation of WebSocket samples. Event timestamps cross process boundaries and assume a common host time base. The lab runs single-instance services and its SIGKILL behavior captures process failure under live host conditions.
 

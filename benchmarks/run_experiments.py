@@ -70,8 +70,10 @@ def trials(args):
         mode = args.event_mode or "streams"
         persistence = args.persistence or "aof_everysec"
         variants = [(engine, mode, persistence) if engine == "redis" else (engine, "sql", "none") for engine in engines]
-        if args.preset == "persistence":
+        if args.preset in ("persistence", "durability"):
             variants = [("redis", mode, option) for option in PERSISTENCE]
+            if args.preset == "durability":
+                variants.append(("postgres", "sql", "wal_sync"))
         elif args.preset == "events":
             variants = [("redis", option, persistence) for option in EVENT_MODES]
         Random(args.seed + index).shuffle(variants)
@@ -250,16 +252,22 @@ def run_trial(trial, root, suite):
     manifest = {
         "id": run_id, "suite": suite, "created_at": utc_now(), **asdict(trial),
         "git_commit": git_commit(),
+        "seeded_bidder_count": max(499, trial.clients),
+        "load_generator_workers": 1,
         "packages": {name: version(name) for name in ("locust", "httpx", "websocket-client")},
         "status": "running",
     }
     write_json(directory / "manifest.json", manifest)
     try:
-        with ComposeLab(trial.engine, trial.event_mode, trial.persistence) as lab, AuctionClient(lab.base_url) as client:
+        with ComposeLab(trial.engine, trial.event_mode, trial.persistence, bidder_count=max(499, trial.clients)) as lab, AuctionClient(lab.base_url) as client:
             manifest["environment"] = lab.settings()
+            if trial.persistence == "wal_sync" and manifest["environment"]["postgres_settings"][:2] != ["on", "on"]:
+                raise RuntimeError("Expected PostgreSQL fsync and synchronous_commit to be on")
             manifest["environment"]["application_config"] = client.http.get("/api/config").raise_for_status().json()
             admin = client.login("demo_admin")
             tokens = [client.login(f"bidder_{index:03}") for index in range(1, trial.clients + 1)]
+            manifest["verified_bidder_logins"] = len(tokens)
+            write_json(directory / "manifest.json", manifest)
             random = Random(trial.seed)
             auctions = [
                 client.create(admin, f"Experiment lot {index:03}", 500 + random.randrange(100) * 25)["id"]
@@ -281,7 +289,7 @@ def run_trial(trial, root, suite):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--preset", choices=("quick", "full", "custom", "persistence", "events"), default="quick")
+    parser.add_argument("--preset", choices=("quick", "full", "custom", "persistence", "events", "durability"), default="quick")
     parser.add_argument("--engine", choices=ENGINES)
     client_options = parser.add_mutually_exclusive_group()
     client_options.add_argument("--clients", type=int)
@@ -297,9 +305,11 @@ def main():
     parser.add_argument("--list", action="store_true", help="Print runs without starting Docker")
     parser.add_argument("--output", type=Path, default=RESULTS / "raw")
     args = parser.parse_args()
+    if args.preset == "durability" and (args.engine or args.persistence or args.event_mode):
+        parser.error("durability compares all four Redis policies and the synchronous PostgreSQL baseline")
     client_counts = args.client_levels or ([] if args.clients is None else [args.clients])
-    if any(not 1 <= count <= 499 for count in client_counts):
-        parser.error("clients must be between 1 and 499")
+    if any(not 1 <= count <= 1000 for count in client_counts):
+        parser.error("clients must be between 1 and 1000")
     if (args.warmup is not None and args.warmup < 0) or (args.duration is not None and args.duration <= 0) or (args.repetitions is not None and args.repetitions <= 0):
         parser.error("warmup must be nonnegative, duration and repetitions must be positive")
     planned = trials(args)

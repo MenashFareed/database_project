@@ -44,3 +44,17 @@ def test_synthetic_catalog_and_users_are_unique_and_deterministic():
     first_catalog = catalog()
     assert first_catalog == catalog()
     assert len({row[0] for row in first_catalog}) == len(first_catalog) >= 100
+
+
+def test_extended_bidder_roster_preserves_existing_identities():
+    expanded = users(1000)
+    assert expanded[:500] == users()
+    assert len(expanded) == len({row[0] for row in expanded}) == 1001
+    assert len({row[2] for row in expanded}) == 1001
+    assert expanded[-1][2:] == ("bidder_1000", "bidder")
+
+
+@pytest.mark.parametrize("count", [0, -1, 1001])
+def test_bidder_roster_rejects_unsupported_counts(count):
+    with pytest.raises(ValueError, match="bidder_count"):
+        users(count)

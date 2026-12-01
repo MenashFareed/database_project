@@ -40,9 +40,11 @@ def identifier(name: str) -> str:
     return str(uuid5(NAMESPACE, name))
 
 
-def users() -> list[tuple[str, str, str, str]]:
+def users(bidder_count: int = 499) -> list[tuple[str, str, str, str]]:
+    if not 1 <= bidder_count <= 1000:
+        raise ValueError("bidder_count must be between 1 and 1000")
     records = [(identifier("demo_admin"), "Demo Admin", "demo_admin", "admin")]
-    for number in range(1, 500):
+    for number in range(1, bidder_count + 1):
         username = f"bidder_{number:03d}"
         records.append((identifier(username), f"Demo Bidder {number:03d}", username, "bidder"))
     return records
@@ -95,14 +97,14 @@ async def migrate(pool: AsyncConnectionPool) -> None:
             print(f"Applied migration {migration.name}", flush=True)
 
 
-async def seed_catalog(pool: AsyncConnectionPool) -> None:
+async def seed_catalog(pool: AsyncConnectionPool, bidder_count: int = 499) -> None:
     async with pool.connection() as conn, conn.transaction(), conn.cursor() as cursor:
         await cursor.executemany(
             """
             INSERT INTO users (id, name, username, role) VALUES (%s, %s, %s, %s)
             ON CONFLICT (id) DO NOTHING
             """,
-            users(),
+            users(bidder_count),
         )
         await cursor.executemany(
             """
@@ -159,7 +161,7 @@ async def initialize(args: Namespace) -> None:
         await migrate(pool)
         if args.migrate_only:
             return
-        await seed_catalog(pool)
+        await seed_catalog(pool, args.bidder_count)
         seed_demo = os.getenv("SEED_DEMO_AUCTIONS", "1") == "1"
         if not args.no_auctions and (args.profile == "benchmark" or seed_demo):
             await seed_auctions(settings, pool, args)
@@ -175,7 +177,10 @@ def main() -> None:
     parser.add_argument("--duration-seconds", type=int, help="Configure new auction deadlines")
     parser.add_argument("--migrate-only", action="store_true")
     parser.add_argument("--no-auctions", action="store_true")
+    parser.add_argument("--bidder-count", type=int, default=os.getenv("SEED_BIDDER_COUNT", "499"))
     args = parser.parse_args()
+    if not 1 <= args.bidder_count <= 1000:
+        parser.error("--bidder-count must be between 1 and 1000")
     if args.duration_seconds is not None and args.duration_seconds < 1:
         parser.error("--duration-seconds must be positive")
     asyncio.run(initialize(args))

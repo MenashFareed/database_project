@@ -10,7 +10,7 @@ import httpx
 from benchmarks.lab import docker, utc_now
 
 
-def monitor(lab, stop, rows, samples, interval=2):
+def monitor(lab, stop, rows, samples, interval=2, include_system=True):
     names = ["api", "postgres", "closure"]
     if lab.engine == "redis":
         names.extend(["redis", "archive", "recovery"])
@@ -30,6 +30,9 @@ def monitor(lab, stop, rows, samples, interval=2):
                 rows.append({"timestamp": now, "elapsed_seconds": elapsed, "service": ids[point["ID"]], **point})
         except Exception as error:
             samples.append({"elapsed_seconds": elapsed, "docker_error": type(error).__name__})
+        if not include_system:
+            gevent.sleep(interval)
+            continue
         try:
             endpoint = "/api/system/status" if lab.engine == "redis" else "/api/metrics"
             state = httpx.get(f"{lab.base_url}{endpoint}", timeout=3, trust_env=False).raise_for_status().json()
