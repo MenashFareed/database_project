@@ -60,7 +60,7 @@ def trials(args):
     else:
         clients, contention, patterns, repetitions, warmup, measured = (50,), ("high",), ("steady",), 3, 30, 120
     settings = product(
-        [args.clients] if args.clients else clients,
+        args.client_levels or ([args.clients] if args.clients else clients),
         [args.contention] if args.contention else contention,
         [args.traffic] if args.traffic else patterns,
         range(1, (args.repetitions or repetitions) + 1),
@@ -283,7 +283,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preset", choices=("quick", "full", "custom", "persistence", "events"), default="quick")
     parser.add_argument("--engine", choices=ENGINES)
-    parser.add_argument("--clients", type=int)
+    client_options = parser.add_mutually_exclusive_group()
+    client_options.add_argument("--clients", type=int)
+    client_options.add_argument("--client-levels", type=int, nargs="+")
     parser.add_argument("--contention", choices=("high", "low"))
     parser.add_argument("--traffic", choices=("steady", "burst"))
     parser.add_argument("--event-mode", choices=EVENT_MODES)
@@ -295,7 +297,8 @@ def main():
     parser.add_argument("--list", action="store_true", help="Print runs without starting Docker")
     parser.add_argument("--output", type=Path, default=RESULTS / "raw")
     args = parser.parse_args()
-    if args.clients is not None and not 1 <= args.clients <= 499:
+    client_counts = args.client_levels or ([] if args.clients is None else [args.clients])
+    if any(not 1 <= count <= 499 for count in client_counts):
         parser.error("clients must be between 1 and 499")
     if (args.warmup is not None and args.warmup < 0) or (args.duration is not None and args.duration <= 0) or (args.repetitions is not None and args.repetitions <= 0):
         parser.error("warmup must be nonnegative, duration and repetitions must be positive")

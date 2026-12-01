@@ -50,6 +50,20 @@ The last command copies finished summaries into a running API for the Results pa
 
 The runner accepts `--preset quick`, `full`, `custom`, `persistence`, or `events`. Set `--engine`, `--clients`, `--contention`, `--traffic`, `--event-mode`, `--persistence`, `--repetitions`, `--seed`, `--warmup`, and `--duration` as needed. Use `--list` to inspect trial definitions before starting workloads. The persistence preset covers all four policies at the custom preset defaults of 50 clients, high contention, steady traffic, and three repetitions. The events preset compares Pub/Sub and Streams with the same archival path.
 
+### Load sweep and stress interpretation
+
+Use `--client-levels` to run both engines at a sequence of bidder counts in one suite. Each engine trial starts on fresh Compose volumes. Use the same levels, warm-up, and measurement window for both engines and keep their measured trials sequential.
+
+```bash
+bash scripts/research.sh custom --client-levels 10 50 100 250 499 --contention high --repetitions 2 --warmup 4 --duration 12 --output results/reports/stress/raw
+bash scripts/research.sh custom --client-levels 250 499 --contention low --repetitions 1 --warmup 4 --duration 12 --output results/reports/stress/raw
+bash scripts/research.sh analyse --results results/reports/stress
+```
+
+On Windows, pass the same arguments after `benchmark python -m benchmarks.run_experiments` in the direct Compose command above. Replace the analysis service command with `analysis python -m benchmarks.analyse_results --results results/reports/stress`.
+
+These short trials screen for load levels worth retesting. Compare request and accepted-bid throughput with p95/p99 latency, errors, and expected bid rejections. A throughput plateau with increasing latency is evidence of saturation somewhere in the tested stack. Check active bidders against their target, request starts against completions, and CPU for the load generator, API, and database services before attributing a plateau to a database. The runner uses one Locust process and supports up to 499 distinct bidders. If the generator approaches one core or the sweep ends before throughput levels off, report the highest tested level and the bottleneck evidence available. Confirm any proposed service limit with longer trials near the boundary.
+
 Each trial writes a manifest and measured artifacts under `results/raw/<id>/`. Inspect runtime settings, environment details, status, and errors in the manifest. The analysis service reads completed runs to produce summaries in `results/processed/`, plots in `results/charts/`, and a report in `results/reports/`. Keep quick runs separate from data used for research conclusions. Use an empty raw output directory or filter by manifest when assembling evidence.
 
 ## Measurements and interpretation
@@ -74,3 +88,16 @@ Keep raw output and manifests so a graph can be traced to individual trials. Sta
 | `aof_always` | AOF enabled, fsync on every write batch, scheduled RDB disabled |
 
 Use fresh volumes when switching policies to prevent previous RDB or AOF files from influencing results. Verify actual settings with `CONFIG GET` and use Redis `INFO persistence` to inspect snapshot and rewrite state. Running on one host can introduce shared scheduling and caching, especially with Docker Desktop virtualization. HTTP end-to-end latency includes API and authentication costs. SQL event polling and Redis event push use different delivery strategies and affect the interpretation of WebSocket samples. Event timestamps cross process boundaries and assume a common host time base. The lab runs single-instance services and its SIGKILL behavior captures process failure under live host conditions.
+
+## Evidence for the report, slides, and recorded demo
+
+Use the same run IDs in the report, slides, and demo narration. Keep the raw trial directories with the submission artifacts so each figure can be traced to a manifest, seed, settings, and measured samples. Start the submission runs with an empty results directory or move previous outputs to a separate archive before running analysis.
+
+| Evidence | Artifact | How to present it |
+| --- | --- | --- |
+| Engine performance | `results/processed/paired_engine_comparison.csv`, `repetition_summary.csv`, and PNGs in `results/charts/` | Show HTTP p50, p95, and p99 with request and accepted-bid throughput. Include client count, target count, persistence mode, and repetition count in the caption. |
+| Correctness | `test-results/pytest.xml` from the real-database test runner, plus the Git revision | Show the contention, deadline, and winner tests alongside the live auction demo. |
+| Reconnection and recovery | Reliability trial manifests and metrics under `results/raw/`, plus `results/reports/report.md` | Show replayed events out of missed events and missing bids out of acknowledged bids. Name the failure injected and report duplicates when measured. |
+| Resources | `results/processed/resources.csv` | Include the PostgreSQL archive and workers in the hybrid stack’s resource measurements. |
+
+Record the auction room in two browser sessions. Place a bid in one session, show it arriving in the other, and show the final winner after the deadline. Follow with a chart from the same evidence package and explain the workload, measured result, and limitation. For the viewer reconnect experiment, show the replay counts and whether the final snapshot matched in each mode. Keep quick-preset figures labelled as smoke tests.
