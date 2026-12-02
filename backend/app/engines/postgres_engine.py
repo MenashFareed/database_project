@@ -28,6 +28,13 @@ EVENT_SELECT = """
     FROM auction_events
 """
 
+TOP_BIDS = """
+    SELECT auction_id::text, request_id::text, amount_cents
+    FROM accepted_bids
+    ORDER BY accepted_bids.amount_cents DESC, accepted_bids.request_id DESC, accepted_bids.auction_id DESC
+    LIMIT %s
+"""
+
 
 async def get_auction(
     conn: AsyncConnection, auction_id: str, engine: str
@@ -148,6 +155,10 @@ class PostgresEngine:
     async def list(self) -> list[dict[str, Any]]:
         async with self.pool.connection() as conn:
             return await list_auctions(conn, "postgres")
+
+    async def top_bids(self, limit: int) -> list[dict[str, Any]]:
+        async with self.pool.connection() as conn:
+            return await (await conn.execute(TOP_BIDS, (limit,))).fetchall()
 
     async def bid(
         self, auction_id: str, bidder_id: str, amount_cents: int, request_id: str

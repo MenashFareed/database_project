@@ -1,5 +1,31 @@
 # AuctionLab benchmark handoff
 
+## Current Windows evidence
+
+Start with the [testing checklist](IMPLEMENTATION_STATUS.md#testing-checklist)
+for the measured suites, their raw results, and their reports. The
+[methodology](EXPERIMENT_METHODOLOGY.md) and [reliability guide](RELIABILITY.md)
+give the commands. Each measured run's manifest records its Git base
+revision, delivery and persistence modes, workload settings, and database
+versions. Where the checkout included local edits, the corresponding results
+folder preserves its source patch and any standalone runner files captured
+for that suite. Use the source archived with the specific suite when
+reproducing a historical run.
+
+For fan-out, cite the 100- and 500-watcher cases from the
+[original Windows suite](../results/reports/windows-fanout-20261130-235147-59fbfc45/reports/report.md)
+and the 1,000-watcher cases from the
+[corrected fixed-rate suite](../results/reports/windows-fanout-fixed-rate-20261201-000948-d66d94bb/reports/report.md).
+Generated result folders are local. Copy the selected folders separately
+when transferring the handoff, including their `raw`, processed tables,
+plots, and source files. Keep earlier laptop results under their own
+machine label.
+
+The [final evidence index](../results/reports/windows-final-regression-20261201-225212-63f605af/evidence_index.csv)
+lists the 128 selected Windows trials. The
+[regression records](../results/reports/windows-final-regression-20261201-225212-63f605af/summary.json)
+identify the final source snapshot and the five local JUnit reports.
+
 ## Resume on the other laptop
 
 Run Docker Desktop in Linux container mode. Use one laptop at a time and run the Redis + PostgreSQL and PostgreSQL-only stacks sequentially. The benchmark runner creates fresh Compose projects, starts one engine per trial, and removes the trial volumes afterward. Stop any demo stack before taking measurements.

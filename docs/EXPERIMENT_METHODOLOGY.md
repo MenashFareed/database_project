@@ -107,6 +107,37 @@ The runner accepts `--preset quick`, `full`, `custom`, `persistence`, or `events
 
 ### Load sweep and stress interpretation
 
+On Windows, the four-process comparison keeps the existing read-then-bid
+behavior and runs on one Docker host. The generator partitions the bidder
+roster and deterministic request-ID slots across four independent Locust
+processes. Every worker starts with the same warm-up and measurement boundary,
+and the analyzer combines frequency counts before calculating percentiles.
+
+```powershell
+.\scripts\benchmark.ps1 -Preset custom -ClientLevels 250,500,750,1000 -Auctions 1 -Contention high -Traffic steady -Workers 4 -MatchedBudget -Warmup 4 -Duration 16 -Repetitions 1 -Label windows-distributed-hot
+.\scripts\benchmark.ps1 -Preset custom -ClientLevels 250,500,750,1000 -Auctions 1000 -Contention low -Traffic steady -Workers 4 -MatchedBudget -Warmup 4 -Duration 16 -Repetitions 1 -Label windows-distributed-many
+```
+
+Repeat a selected point by replacing `-ClientLevels` with `-Clients` and
+setting the measurement duration and repetition count. The 250-bidder
+confirmation used `-Clients 250 -Warmup 5 -Duration 35 -Repetitions 2 -Seed 2046`
+for each workload.
+
+Each stack receives a total of 5.5 CPUs and 1,792 MiB, with identical API
+and closure allocations and a split data-tier budget in the hybrid. Redis
+uses Streams and AOF every second, with SQL archival. PostgreSQL alone uses
+synchronous WAL commits. Each trial records per-worker CPU, sampled active
+bidders, bid HTTP latency, business rejections, system errors, and accepted
+throughput. The 250 ms p95 reference applies to bid HTTP responses for
+multi-process runs. The single-process reports retain their overall HTTP
+p95 reference.
+
+The archive monitor brackets a SQL row count with the API's cumulative
+accepted-bid counters. The resulting intervals estimate how far the API's
+acceptance count leads the SQL history at each sample. Compare early, late, and
+peak intervals, the sample times, and archive heartbeat age. A brief increase
+does not establish the long-run sustainable ingest rate.
+
 Use `--client-levels` to run both engines at a sequence of bidder counts in one suite. Each engine trial starts on fresh Compose volumes. Use the same levels, warm-up, and measurement window for both engines and keep their measured trials sequential.
 
 ```bash
@@ -120,6 +151,126 @@ On Windows, pass the same arguments after `benchmark python -m benchmarks.run_ex
 These short trials screen for load levels worth retesting. Compare request and accepted-bid throughput with p95/p99 latency, errors, and expected bid rejections. A throughput plateau with increasing latency is evidence of saturation somewhere in the tested stack. Check active bidders against their target, request starts against completions, and CPU for the load generator, API, and database services before attributing a plateau to a database. The runner uses one Locust process and accepts up to 1,000 clients. It seeds max(499, clients) bidders identically for each engine and verifies every requested login before measurement. The demo still defaults to 499 bidders. See the implementation status for the measured Windows sweep. If the generator approaches one core or the sweep ends before throughput levels off, report the highest tested level and the bottleneck evidence available. Confirm any proposed service limit with longer trials near the boundary.
 
 Each trial writes a manifest and measured artifacts under `results/raw/<id>/`. Inspect runtime settings, environment details, status, and errors in the manifest. The analysis service reads completed runs to produce summaries in `results/processed/`, plots in `results/charts/`, and a report in `results/reports/`. Keep quick runs separate from data used for research conclusions. Use an empty raw output directory or filter by manifest when assembling evidence.
+
+## Many active auctions
+
+```powershell
+.\scripts\benchmark.ps1 -Preset custom -Auctions 1000 -Clients 100 -Warmup 3 -Duration 6 -Repetitions 1 -Label windows-many-auctions-smoke
+.\scripts\benchmark.ps1 -Preset custom -Auctions 1000 -ClientLevels 100,250,499,1000 -Warmup 5 -Duration 20 -Repetitions 3 -Label windows-many-auctions
+```
+
+`-Auctions` sets the active catalog size and defaults to the spread workload
+when contention is unspecified. Each engine starts from fresh data with the
+same seeded prices and bid-selection rules. A catalog check verifies the
+fixture before measurement. `auction_coverage.csv` tracks completed reads,
+completed bid requests, and accepted bids for each targeted auction. A finite
+uniform-random run may leave some of the verified open auctions untouched.
+
+The report includes bid POST p95 and p99, accepted bids per second, per-service
+Docker CPU, and Redis archival lag sampled from the archive worker heartbeat in
+PostgreSQL. For large catalogs this heartbeat query replaces the dashboard
+monitor's full Stream scan. The lag percentile describes the sampled worker
+reports, not a percentile over all bids. Inspect sample counts and heartbeat
+age in the CSV when interpreting the result. These closed-loop trials match
+bidder concurrency and workload rules. The observed offered rates can differ
+as response latency changes.
+
+## Storage for equal bid histories
+
+```powershell
+.\scripts\storage.ps1 -Auctions 100 -BidsPerAuction 20 -Workers 16 -Label windows-storage-smoke
+.\scripts\storage.ps1 -Label windows-storage-100k
+```
+
+Each engine starts with 1,000 open, empty auctions in a fresh Compose project.
+The full run uses 32 independent HTTP clients, with one client writing each
+auction's bids in sequence. Each auction receives 100 ascending offers with
+deterministic request IDs and the same starting price and increment. Offer
+counts and identities match across engines. Dispatch is closed loop. Redis uses
+AOF `everysec` and PostgreSQL uses synchronous WAL.
+
+After 100,000 HTTP acknowledgements, the runner verifies the exact stored count
+and waits for an empty Redis archive backlog and pending list. It independently
+checks each auction's live bid count and SQL history, including the request ID
+digest, sequence and amount. Drain time starts after ingestion and includes the
+polling and verification request latency. PostgreSQL alone has no archive stage.
+
+The baseline and settled database volumes are measured after PostgreSQL
+checkpoints. Redis AOF is sampled after the pending fsync and rewrite finish.
+Allocated PostgreSQL data, retained WAL, and Redis AOF are reported separately.
+Generated WAL, from the change in WAL position, measures writes across the run.
+Database volume measurements exclude Docker images and container logs. Docker
+RAM includes the API and all running stack services, including the hybrid
+archive and recovery workers. The baseline and settled values are medians of
+three snapshots, and the ingestion peak is the highest sampled stack total.
+
+The suite saves a compressed per-bid journal, archive drain samples, per-auction
+checks, RAM samples, disk snapshots, CSV output, and a report.
+
+## Sustained Redis archive capacity
+
+```powershell
+.\scripts\archive-capacity.ps1 -Rates 100 -Seconds 16 -Auctions 100 -Workers 16 -Label windows-archive-smoke
+.\scripts\archive-capacity.ps1 -RepeatBoundary -Label windows-archive-capacity
+```
+
+The full suite schedules 400, 650, and 850 bids/s for 180 seconds per trial
+across 1,000 open auctions, with fresh volumes and Redis AOF `everysec` each
+time. Each auction's scheduled bids run in order through one HTTP client lane.
+Independent lanes can have overlapping requests. The runner journals scheduled
+times, send times, acknowledgements, and authoritative event timestamps.
+It verifies pacing using p99 send delay of at most 100 ms, maximum delay of
+at most 500 ms, and completion within one second of the scheduled window.
+
+A snapshot of the client acknowledgements is compared with each auction's
+verified SQL archive prefix about every two seconds. The recorded backlog
+counts acknowledged bids still beyond those prefixes. The oldest age uses the
+earliest such Redis event timestamp and the SQL sampling clock. SQL snapshots
+can include commits that occurred while a sample was in progress. After load,
+the runner waits for the full SQL count and empty Redis backlog and pending
+lists, then checks request IDs, amounts, and live bid counts for every auction.
+
+The screening classifies backlog as growing when the fitted slope during the
+second half exceeds 5% of the offered rate. `-RepeatBoundary` repeats the first
+pacing-valid growing rate and the preceding valid rate. If all valid rates fit
+one classification, it repeats the closest pair at the applicable edge. The
+suite saves the selection, raw bid journals, time series, drain records, and
+per-run metrics. The threshold describes this workload and configuration.
+
+## Live leaderboard
+
+Run both engines and all three conditions with one command.
+
+```powershell
+.\scripts\leaderboard.ps1 -Label windows-leaderboard
+```
+
+Each fresh Compose project starts with 250 auctions and 40 accepted bids per
+auction. The runner seeds prices and request IDs, sends bids through the regular
+HTTP route, and waits for the seeded history to reach SQL before measuring.
+Three matched seeds each exercise 15 seconds at 300 scheduled bids per second
+across 16 independent lanes. Conditions are the regular bid path, index maintenance without reads,
+and index maintenance with 160 scheduled leaderboard reads per second. Reads
+are split evenly between top 10 and top 100. The runner records actual read
+starts and dispatch delay.
+
+The benchmark-only endpoint ranks accepted bids across all auctions by integer
+amount, request ID, and auction ID in descending order. Redis maintains a
+sorted set in the same Lua call as the accepted bid. PostgreSQL uses a B-tree
+maintained by its existing transaction on accepted bids. The runner records the
+real SQL query plan, verifies the seeded and final rankings, and checks each
+concurrent response for ordering, acknowledged history, and in-flight bounds.
+
+Both stacks have total limits of 5.5 CPUs and 1,792 MiB. The shared API and
+closure worker receive the same allocations. The hybrid splits the remaining
+budget across Redis, PostgreSQL, and the archive and recovery workers.
+The Redis sorted set uses in-memory allocation bytes, while the PostgreSQL
+B-tree uses on-disk relation bytes. Docker working-set samples for all services
+are saved separately at the matched seeded bid count.
+
+Each invocation saves a Markdown comparison, a per-trial CSV, and raw
+compressed request and response journals under a unique `results/reports`
+folder. The benchmark index and data are removed with each disposable project.
 
 ## Concurrent watcher fan-out
 
@@ -147,6 +298,38 @@ excludes browser rendering and the production reverse proxy. Docker samples
 capture gateway CPU and memory during the bid window.
 Reports, per-viewer summaries, bid timings, histograms, and Docker samples are
 stored under the unique suite directory in `results/reports/`.
+
+## Last-second auction close
+
+```powershell
+.\scripts\deadline-spike.ps1 -Auctions 1 -Watchers 12 -BidsPerPhase 12 -Repetitions 1 -Label windows-deadline-smoke
+.\scripts\deadline-spike.ps1 -Label windows-deadline-spike
+```
+
+The full suite runs three trials per engine and contention condition. Each trial
+uses 120 bidder identities, 120 watchers, and 240 scheduled bid attempts. For
+one hot auction all watchers observe the same room. For 60 auctions each room
+gets two watchers and two attempts on each side of the deadline. Auctions are
+seeded through the configured engine using one database-clock deadline. Bids,
+snapshots, histories, and WebSocket observations use the normal application API.
+Redis uses Streams with AOF `everysec`. PostgreSQL uses SQL polling and
+synchronous WAL. Bid prices and engine order use recorded seeds.
+
+Requests are submitted from 400 to 15 ms before the deadline and from 15 to
+400 ms after it. The runner records each actual start and rejects a trial whose
+request crosses to the other side of the schedule. The database timestamps
+determine whether accepted events met the deadline. The trial verifies exactly
+one close event per auction, contiguous and price-increasing accepted history,
+matching HTTP receipts, the highest accepted bid as the winner, and consistent
+close payloads at the viewers. `bid_too_low` and `auction_closed` are counted as
+business-rule outcomes.
+
+Bid HTTP latency, deadline-to-close, close-to-watcher, and deadline-to-watcher
+are measured separately. The close event timestamp records the database's
+finalization time, while its delivery time includes commit and gateway work.
+The end-to-end watcher percentile comes from each watcher's observed wait.
+Each suite saves per-bid, per-auction, and per-watcher measurements, both
+engines' histories, CSV summaries, and a report under `results/reports/`.
 
 ## Measurements and interpretation
 

@@ -10,7 +10,20 @@ import httpx
 from benchmarks.lab import docker, utc_now
 
 
-def monitor(lab, stop, rows, samples, interval=2, include_system=True):
+def archive_heartbeat(lab, include_counts=False):
+    # The large-catalog experiment avoids scanning every Stream through the API.
+    counts = ", 'persisted_bids', (SELECT count(*) FROM accepted_bids)" if include_counts else ""
+    raw = lab.exec(
+        "postgres", "sh", "-ec",
+        'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1"', "psql",
+        "SELECT json_build_object('lag_ms', detail->'lag_ms', "
+        f"'heartbeat_age_ms', floor(extract(epoch FROM clock_timestamp() - updated_at) * 1000){counts}) "
+        "FROM worker_heartbeats WHERE worker = 'archive'",
+    )
+    return json.loads(raw) if raw else {}
+
+
+def monitor(lab, stop, rows, samples, interval=2, include_system=True, archive_heartbeat_only=False, archive_counts=False):
     names = ["api", "postgres", "closure"]
     if lab.engine == "redis":
         names.extend(["redis", "archive", "recovery"])
@@ -34,6 +47,23 @@ def monitor(lab, stop, rows, samples, interval=2, include_system=True):
             gevent.sleep(interval)
             continue
         try:
+            if archive_heartbeat_only and lab.engine == "redis":
+                observation_start = time.monotonic()
+                url = f"{lab.base_url}/api/metrics"
+                if archive_counts:
+                    before = httpx.get(url, timeout=3, trust_env=False).raise_for_status().json()["accepted_bids"]
+                archive = archive_heartbeat(lab, include_counts=archive_counts)
+                if archive_counts and "persisted_bids" in archive:
+                    after = httpx.get(url, timeout=3, trust_env=False).raise_for_status().json()["accepted_bids"]
+                    # Accepted HTTP outcomes and SQL row counts are monotonic in the isolated run.
+                    # SQL may also overtake the HTTP outcome counter for an in-flight bid.
+                    archive.update(accepted_before=before, accepted_after=after,
+                                   backlog_lower=max(0, before - archive["persisted_bids"]),
+                                   backlog_upper=max(0, after - archive["persisted_bids"]))
+                samples.append({"timestamp": now, "elapsed_seconds": observation_start - started,
+                                "sample_finished_seconds": time.monotonic() - started, "system": {"archive": archive}})
+                gevent.sleep(interval)
+                continue
             endpoint = "/api/system/status" if lab.engine == "redis" else "/api/metrics"
             state = httpx.get(f"{lab.base_url}{endpoint}", timeout=3, trust_env=False).raise_for_status().json()
             sample = {"timestamp": now, "elapsed_seconds": elapsed, "system": state}

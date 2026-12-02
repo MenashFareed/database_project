@@ -50,7 +50,7 @@ def write_json(path, value):
 
 
 class ComposeLab(AbstractContextManager):
-    def __init__(self, engine="redis", event_mode="streams", persistence="none", bidder_count=499):
+    def __init__(self, engine="redis", event_mode="streams", persistence="none", bidder_count=499, *, overrides=()):
         if not 1 <= bidder_count <= 1000:
             raise ValueError("bidder_count must be between 1 and 1000")
         self.project = f"auctionlab-exp-{uuid4().hex[:12]}"
@@ -70,6 +70,7 @@ class ComposeLab(AbstractContextManager):
             "ARCHIVE_FAILPOINT": "",
         }
         self.engine = engine
+        self.overrides = overrides
         self.runner = None
         self.base_url = None
 
@@ -81,6 +82,8 @@ class ComposeLab(AbstractContextManager):
         ]
         if self.engine == "postgres":
             command.extend(["-f", str(ROOT / "benchmarks" / "isolated_postgres.yml")])
+        for override in self.overrides:
+            command.extend(["-f", str(ROOT / "benchmarks" / override)])
         command.extend(args)
         result = subprocess.run(
             command, cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=1800,

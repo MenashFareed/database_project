@@ -79,16 +79,19 @@ def spike(auction_ids, deadline_ms, clients, tokens, seed):
     random = Random(seed)
     tasks = []
     try:
-        for phase_index, phase in enumerate(("before", "after")):
-            amounts = list(range(1 + phase_index * count, 1 + (phase_index + 1) * count))
-            random.shuffle(amounts)
-            for index, (token, amount) in enumerate(zip(tokens, amounts, strict=True)):
-                fraction = index / max(1, count - 1)
-                offset = (-400 + 385 * fraction) if phase == "before" else (15 + 385 * fraction)
-                delay = (deadline_ms + offset - time.time_ns() / 1e6) / 1000
-                tasks.append(gevent.spawn_later(max(0, delay), submit,
-                    clients[phase_index * count + index], auction_ids[index % len(auction_ids)], token,
-                    phase, deadline_ms, round(offset, 3), 1000 + amount * 25))
+        with gevent.Timeout(40, TimeoutError("Clock did not reach the scheduled bid window")):
+            for phase_index, phase in enumerate(("before", "after")):
+                amounts = list(range(1 + phase_index * count, 1 + (phase_index + 1) * count))
+                random.shuffle(amounts)
+                for index, (token, amount) in enumerate(zip(tokens, amounts, strict=True)):
+                    fraction = index / max(1, count - 1)
+                    offset = (-400 + 385 * fraction) if phase == "before" else (15 + 385 * fraction)
+                    # Recheck wall time after sleep. Docker Desktop can adjust its clock.
+                    while (remaining := (deadline_ms + offset - time.time_ns() / 1e6) / 1000) > 0:
+                        gevent.sleep(min(remaining, 0.1))
+                    tasks.append(gevent.spawn(submit, clients[phase_index * count + index],
+                        auction_ids[index % len(auction_ids)], token, phase, deadline_ms, round(offset, 3),
+                        1000 + amount * 25))
         if len(gevent.joinall(tasks, timeout=20, raise_error=True)) != len(tasks):
             raise TimeoutError("Deadline spike bids did not finish")
         return [task.value for task in tasks]

@@ -1,0 +1,19 @@
+services:
+  api:
+    cpus: 2
+    mem_limit: 384m
+  closure:
+    cpus: 0.5
+    mem_limit: 128m
+  postgres:
+    cpus: ${LEADERBOARD_POSTGRES_CPUS:-3}
+    mem_limit: ${LEADERBOARD_POSTGRES_MEMORY:-1280m}
+  redis:
+    cpus: 1
+    mem_limit: 384m
+  archive:
+    cpus: 0.75
+    mem_limit: 256m
+  recovery:
+    cpus: 0.25
+    mem_limit: 128m

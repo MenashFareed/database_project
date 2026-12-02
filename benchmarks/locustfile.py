@@ -15,9 +15,10 @@ class Workload:
     seed: int
     ids: list[str]
     tokens: list[str]
+    first_slot: int = 0
 
     def __post_init__(self):
-        self.slots = count()
+        self.slots = count(self.first_slot)
 
 
 class Bidder(HttpUser):
@@ -27,7 +28,7 @@ class Bidder(HttpUser):
         self.seed = source.seed
         self.random = Random(source.seed + self.slot * 9179)
         self.auctions = source.ids
-        self.headers = {"Authorization": f"Bearer {source.tokens[self.slot % len(source.tokens)]}"}
+        self.headers = {"Authorization": f"Bearer {source.tokens[(self.slot - source.first_slot) % len(source.tokens)]}"}
         self.iterations = count()
 
     def wait_time(self):
@@ -37,10 +38,11 @@ class Bidder(HttpUser):
     def read_and_bid(self):
         auction_id = self.random.choice(self.auctions)
         base = f"/api/auctions/{auction_id}"
+        context = {"auction_id": auction_id}
         samples = getattr(self.environment, "experiment_samples", None)
         if samples is not None:
             samples.request_started("get")
-        snapshot = self.client.get(base, name="/api/auctions/:id")
+        snapshot = self.client.get(base, name="/api/auctions/:id", context=context)
         if snapshot.status_code != 200:
             return
         view = snapshot.json()
@@ -55,7 +57,7 @@ class Bidder(HttpUser):
         with self.client.post(
             f"{base}/bid", name="/api/auctions/:id/bid",
             headers=self.headers, json={"amount_cents": cents, "request_id": request_id},
-            catch_response=True,
+            catch_response=True, context=context,
         ) as response:
             try:
                 payload = response.json()

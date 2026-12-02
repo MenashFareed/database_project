@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import os
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -44,6 +45,7 @@ HTTP_OUTCOMES = {
 async def lifespan(application: FastAPI):
     state = application.state
     state.settings = Settings()
+    state.leaderboard = state.settings.app_mode == "benchmark" and os.getenv("BENCHMARK_LEADERBOARD") == "1"
     state.pool = await open_pool(state.settings)
     state.redis = None
     state.outcomes = Counter()
@@ -51,7 +53,7 @@ async def lifespan(application: FastAPI):
     try:
         if state.settings.bidding_engine == "redis":
             state.redis = await open_redis(state.settings)
-            state.engine = RedisEngine(state.pool, state.redis, state.settings.event_mode)
+            state.engine = RedisEngine(state.pool, state.redis, state.settings.event_mode, leaderboard=state.leaderboard)
         else:
             state.engine = PostgresEngine(state.pool)
         yield
@@ -185,6 +187,16 @@ async def auctions(request: Request, status: str | None = None, q: str = "", cat
             if (status is None or row["status"] == status)
             and (category is None or row["category"].casefold() == category.casefold())
             and (not needle or needle in f"{row['name']} {row['description']} {row['category']}".casefold())]
+
+
+@app.get("/api/benchmark/leaderboard")
+async def leaderboard(request: Request, limit: Annotated[int, Query(ge=1, le=100)] = 10):
+    state = request.app.state
+    if not state.leaderboard:
+        raise HTTPException(404, "Leaderboard experiment is disabled.")
+    started = time.perf_counter()
+    rows = await state.engine.top_bids(limit)
+    return {"bids": rows, "database_read_ms": (time.perf_counter() - started) * 1000}
 
 
 @app.post("/api/auctions", status_code=201)

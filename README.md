@@ -62,6 +62,8 @@ Use `scripts/test.ps1` or `scripts/test.ps1 -Browser` on Windows. The scripts cr
 
 ## Research workflow
 
+Use the [testing checklist](docs/IMPLEMENTATION_STATUS.md#testing-checklist) to find completed runs, remaining tests, and evidence for the report.
+
 On Windows, run these commands from the repository root:
 
 ```powershell

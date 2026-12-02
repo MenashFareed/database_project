@@ -1,6 +1,7 @@
 """Generate a readable report with findings tied to completed measured trials."""
 
 from pathlib import Path
+from statistics import median
 
 
 def report(directory, rows, omitted, figures, comparisons, thresholds=None):
@@ -8,7 +9,7 @@ def report(directory, rows, omitted, figures, comparisons, thresholds=None):
         "# AuctionLab experimental results", "",
         f"Completed runs: {len(rows)}. Failed or incomplete runs: {len(omitted)}.", "",
     ]
-    performance = [row for row in rows if row["experiment"] not in ("fanout", "reliability", "deadline_spike")]
+    performance = [row for row in rows if row["experiment"] not in ("fanout", "reliability", "deadline_spike", "storage", "archive_capacity", "archive_outage")]
     if performance:
         text.extend([
             "## Completed runs", "",
@@ -26,6 +27,44 @@ def report(directory, rows, omitted, figures, comparisons, thresholds=None):
         text.append("")
     elif not rows:
         text.extend(["Run the benchmark suite or a reliability scenario to collect measurements.", ""])
+    distributed = [row for row in performance if row.get("load_generator_workers", 1) > 1]
+    if distributed:
+        text.extend(["## Matched steady bidding with independent Locust workers", "",
+                     "Medians summarize completed repetitions. Bid p95 and p99 include accepted bids and expected business rejections. "
+                     "The archive bounds bracket cumulative API acceptances with a SQL row count during the measurement window.", "",
+                     "| Workload | Bidders | Engine | Runs | Bid p95 ms | Bid p99 ms | Bid attempts/s | Accepted/s | Rejected % | Errors | Hottest worker % | Late archive backlog |",
+                     "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"])
+        groups = {}
+        for row in distributed:
+            groups.setdefault((row["contention"], row["clients"], row["engine"]), []).append(row)
+        for (workload, clients, engine), group in sorted(groups.items()):
+            fields = ("http_post_p95_ms", "http_post_p99_ms", "bid_requests_per_second", "accepted_per_second", "expected_rejection_rate")
+            samples = [[row[field] for row in group if row.get(field) is not None] for field in fields]
+            values = [f"{median(points) * (100 if field == 'expected_rejection_rate' else 1):.2f}" if points else "—"
+                      for field, points in zip(fields, samples, strict=True)]
+            peak_worker = max(row["peak_worker_cpu_percent_of_one_core"] for row in group)
+            observations = [row for row in group if row.get("archive_backlog_samples")]
+            late = (f"{min(row['archive_backlog_last_lower'] for row in observations):,}–"
+                    f"{max(row['archive_backlog_last_upper'] for row in observations):,}" if observations else "—")
+            text.append(f"| {workload} | {clients} | {engine} | {len(group)} | "
+                        + " | ".join(values)
+                        + f" | {sum(row['system_errors'] for row in group)} | {peak_worker:.1f} | {late} |")
+        text.extend(["", "[Per-run CSV](../processed/runs.csv)", ""])
+    large_catalog = [row for row in performance if row.get("auction_count", 0) > 100]
+    if large_catalog:
+        text.extend([
+            "## Many-auction workload", "",
+            "Coverage counts distinct auctions with measured bid responses. Archive lag is sampled from the Redis archival worker's PostgreSQL heartbeat.", "",
+            "| Run | Engine | Bidders | Open / targeted | Auctions bid on | Bid p95 (ms) | Bid p99 (ms) | Accepted bids/s | API CPU (%) | PostgreSQL CPU (%) | Redis CPU (%) | Archive CPU (%) | Archive lag p95 (ms) | Lag samples |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for row in sorted(large_catalog, key=lambda row: (row["clients"], row["engine"], row["repetition"])):
+            values = [row["id"], row["engine"], row["clients"], f"{row['verified_open_auctions']} / {row['target_auctions']}"]
+            values.extend(row.get(key) for key in ("auctions_bid_on", "http_post_p95_ms", "http_post_p99_ms", "accepted_per_second",
+                          "api_mean_cpu_percent", "postgres_mean_cpu_percent", "redis_mean_cpu_percent", "archive_mean_cpu_percent",
+                          "sampled_archive_lag_p95_ms", "archive_lag_samples"))
+            text.append("| " + " | ".join(f"{value:.2f}" if isinstance(value, float) else str(value) if value is not None else "—" for value in values) + " |")
+        text.extend(["", "[Per-run CSV](../processed/runs.csv)", ""])
     fanout = [row for row in rows if row["experiment"] == "fanout"]
     if fanout:
         text.extend([
@@ -59,11 +98,97 @@ def report(directory, rows, omitted, figures, comparisons, thresholds=None):
                       "deadline_to_close_p95_ms", "close_to_viewer_p95_ms", "deadline_to_viewer_p95_ms", "verified")]
             text.append("| " + " | ".join(f"{value:.2f}" if isinstance(value, float) else str(value) if value is not None else "—" for value in values) + " |")
         text.extend(["", "[Per-run CSV](../processed/runs.csv) · [Repetition summary](../processed/deadline_spike_summary.csv)", ""])
+    storage = [row for row in rows if row["experiment"] == "storage"]
+    if storage:
+        text.extend([
+            "## Equal bid history storage", "",
+            "RAM is the sum of sampled Docker memory across the services of each stack. Disk is allocated space in the database volumes. "
+            "Baseline and settled measurements follow PostgreSQL checkpoints. The archive drain time includes polling delay.", "",
+            "| Engine | Auctions | Verified bids | Ingest (s) | Archive drain (s) | Baseline RAM (MiB) | Peak ingestion RAM (MiB) | Settled RAM (MiB) | Added RAM (MiB) | Added disk (MiB) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for row in storage:
+            drain = row.get("archive_drain_seconds")
+            seconds = f"{drain:.2f}" if drain is not None else "—"
+            text.append(f"| {row['engine']} | {row['auctions']:,} | {row['accepted']:,} | {row['ingestion_seconds']:.2f} | {seconds} | "
+                        + " | ".join(f"{row[key] / 1024**2:.2f}" for key in ("baseline_ram_bytes", "peak_ingestion_ram_bytes",
+                                     "settled_ram_bytes", "added_ram_bytes", "added_total_disk_bytes")) + " |")
+        text.extend(["", "| Engine | Added PostgreSQL data (MiB) | Added retained WAL (MiB) | Added Redis AOF (MiB) | WAL generated (MiB) |",
+                     "|---|---:|---:|---:|---:|"])
+        for row in storage:
+            text.append("| " + row["engine"] + " | " + " | ".join(f"{row[key] / 1024**2:.2f}" for key in (
+                "added_postgres_data_bytes", "added_postgres_wal_bytes", "added_redis_aof_bytes", "postgres_wal_generated_bytes",
+            )) + " |")
+        text.extend(["", "[Per-run CSV](../processed/runs.csv)", ""])
+    capacity = [row for row in rows if row["experiment"] == "archive_capacity"]
+    if capacity:
+        text.extend([
+            "## Sustained archive capacity", "",
+            "Backlog counts acknowledged bids beyond each auction's verified SQL prefix. Growth is flagged if the second-half fitted slope exceeds 5% of the target offered rate.", "",
+            "| Target bids/s | Run | Offered/s | Accepted/s | Tail SQL bids/s | Backlog growth bids/s | Peak backlog | Oldest unarchived (s) | Drain (s) | Verified bids | Pace met | Growing |",
+            "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|",
+        ])
+        for row in sorted(capacity, key=lambda row: (row["offered_rate"], row["repetition"])):
+            text.append(f"| {row['offered_rate']} | {row['id']} | {row['actual_offered_per_second']:.1f} | {row['accepted_per_second']:.1f} | "
+                        f"{row['tail_archive_bids_per_second']:.1f} | {row['backlog_slope_bids_per_second']:.1f} | {row['peak_backlog']:,} | "
+                        f"{row['peak_oldest_unarchived_ms'] / 1000:.2f} | {row['archive_drain_seconds']:.2f} | {row['accepted']:,} | "
+                        f"{row['pacing_verified']} | {row['growing_backlog']} |")
+        text.extend(["", "[Per-run CSV](../processed/runs.csv) · [Backlog samples](../processed/archive_capacity_samples.csv)", ""])
+    outages = [row for row in rows if row["experiment"] == "archive_outage"]
+    if outages:
+        text.extend([
+            "## PostgreSQL outage under bidding load", "",
+            "The offline cohort starts after Docker confirms PostgreSQL stopped and ends when restart is requested. SQL is unobservable during that interval. "
+            "Redis archive catch-up requires three consecutive samples at or below the pre-outage peak backlog while offers continue.", "",
+            "| Run | Attempts while offline | HTTP 503 | Timeouts | Other failures | Acknowledged while offline | Bid resumption (s) | Peak sampled backlog | Catch-up under load (s) | Verified acknowledgements |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for row in outages:
+            values = [row.get(key) for key in ("id", "offline_attempts", "offline_http_503", "offline_timeouts", "offline_other_failures",
+                      "acknowledged_during_offline", "bid_resumed_seconds", "peak_sampled_backlog", "caught_up_while_live_seconds", "acknowledgements_verified")]
+            text.append("| " + " | ".join(f"{value:.2f}" if isinstance(value, float) else str(value) if value is not None else "—" for value in values) + " |")
+        text.extend(["", "| Run | Offline attempts accepted later | Watchers with offline heartbeats | Offline socket closures | Offline bid frames | Successful offline reads | Watcher misses / duplicates | Scheduled-to-wire p99 (ms) |",
+                     "|---|---:|---:|---:|---:|---:|---:|---:|"])
+        for row in outages:
+            read_count = row.get("offline_snapshot_attempts")
+            reads = str(row["offline_snapshot_successes"]) + (f" / {read_count}" if read_count is not None else "")
+            text.append(f"| {row['id']} | {row['offline_sent_accepted']} | {row['watchers_with_offline_heartbeat']} | "
+                        f"{row.get('watcher_failures_during_offline', '—')} | {row['watcher_offline_bid_events']} | {reads} | "
+                        f"{row['watcher_missed_acknowledgements']} / {row['watcher_duplicate_events']} | {row['wire_p99_delay_ms']:.1f} |")
+        text.extend(["", "The per-run CSV also records socket failures, unacknowledged SQL rows, and final drain after bidding stops.",
+                     "", "[Per-run CSV](../processed/runs.csv)", ""])
+        reconnect = [row for row in outages if row.get("reconnect_immediate_watchers")]
+        if reconnect:
+            text.extend(["## Watcher reconnect after a database outage", "",
+                         "Both cohorts disconnect at the confirmed outage if their original sockets are still open. "
+                         "Immediate watchers begin retrying then. Delayed watchers first try after their configured restart delay. "
+                         "The first verified snapshot must match the SQL price and leader for its sequence and cover bids already "
+                         "acknowledged before the reconnect attempt. The gap ends at that snapshot's sequence.", "",
+                         "| Mode | Run | Cohort | Verified / watchers | Verified before restart | Snapshot p50 / p95 since eligible (ms) | Gap bids | Replayed | Covered by snapshot only | Duplicate frames | Live misses |",
+                         "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"])
+            for row in sorted(reconnect, key=lambda r: (r["event_mode"], r["repetition"])):
+                for cohort in ("immediate", "delayed"):
+                    prefix = f"reconnect_{cohort}_"
+                    def value(field):
+                        result = row.get(prefix + field)
+                        return "—" if result is None else f"{result:.2f}" if isinstance(result, float) else str(result)
+
+                    cells = [row["event_mode"], row["id"], cohort,
+                             f"{value('verified')} / {value('watchers')}", value("offline_verified"),
+                             f"{value('since_eligible_ms_p50')} / {value('since_eligible_ms_p95')}"]
+                    cells.extend(value(field) for field in ("missed_while_disconnected", "replayed", "snapshot_only",
+                                                           "duplicates", "live_missed"))
+                    text.append("| " + " | ".join(cells) + " |")
+            text.extend(["", "Original-socket counters above stop at the planned disconnect. Reconnect metrics, "
+                         "failed attempts, invalid frame counts, and snapshot timing relative to restart are in the per-run CSV. "
+                         "The raw run folders record attempts, frames, watcher summaries, and the corresponding SQL history.",
+                         "", "[Per-run CSV](../processed/runs.csv)", ""])
     if thresholds is not None and not thresholds.empty:
         limit = thresholds.iloc[0].p95_limit_ms
         text.extend([
             "## Steady-load latency threshold", "",
-            f"A trial passes at HTTP p95 ≤ {limit:g} ms, zero observed system errors, and target concurrency in every recorded arrival sample. "
+            f"A trial passes at p95 ≤ {limit:g} ms, zero observed system errors, and target concurrency in every recorded arrival sample. "
+            "Multi-process trials use bid HTTP p95 and show the busiest worker's average CPU. Other trials use overall HTTP p95. "
             "Counts include failed and incomplete trials with manifests. Generator CPU is reported as a percentage of one core.", "",
             "| Engine | Contention | Target clients | Warm-up (s) | Requested measurement (s) | Trials passed / recorded |",
             "|---|---|---:|---:|---:|---:|",

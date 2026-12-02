@@ -48,6 +48,67 @@ separately from all acknowledgements. A PostgreSQL auction can accept new bids
 after restart, so the overall denominator includes bids that were not exposed
 to the crash.
 
+## PostgreSQL outage under continuous bidding
+
+```powershell
+.\scripts\archive-outage.ps1 -Rate 50 -Seconds 27 -StopAt 6 -Outage 8 -Auctions 100 -Watchers 4 -Repetitions 1 -Label windows-outage-smoke
+.\scripts\archive-outage.ps1 -Label windows-archive-outage
+.\scripts\archive-outage.ps1 -Engine postgres -Label windows-postgres-outage
+```
+
+The full experiment repeats a 120-second stream of 400 scheduled HTTP bids/s
+over 1,000 active auctions. It stops only the isolated PostgreSQL container
+about 30 seconds into the run, holds it stopped for 30 seconds, then restarts
+it while the bid schedule continues. Redis, the API, and the connected
+WebSocket watchers stay in the same Compose project throughout.
+
+`-Engine postgres` runs the same schedule against the PostgreSQL-only stack
+with synchronous WAL and the SQL polling gateway. The watcher harness reports
+whether the original sockets survive. PostgreSQL-only verification reads
+committed bid history directly.
+
+The compressed request journal records dispatch, HTTP header-send, and
+response times. Offline attempts are counted from the confirmed stop until
+restart is requested. Attempts lacking a wire timestamp use the dispatch time
+and are separately identifiable. The suite also records whether responses were
+acknowledged during this window, since some requests sent offline can finish
+after restart. Watchers cover 20 evenly distributed auctions in the full runs.
+The results retain their heartbeats, events, missed acknowledgements, and socket
+failures. An unauthenticated live auction snapshot is probed separately.
+
+The archive monitor leaves SQL measurements blank while PostgreSQL is
+unavailable. Recovery catch-up is the third consecutive post-restart sample at
+or below the pre-stop peak backlog while bids are still offered. After bidding
+ends, the runner verifies that acknowledged IDs, prices, and sequences appear
+exactly once in SQL and that each live auction projection matches its stored
+history. The report includes any committed bids whose client acknowledgement
+was unobserved.
+
+## Watcher reconnect during a PostgreSQL outage
+
+```powershell
+.\scripts\archive-outage.ps1 -Reconnect -Label windows-outage-reconnect
+```
+
+The matrix covers Redis Streams, Redis Pub/Sub, and PostgreSQL polling.
+Each repetition uses the same 120-second schedule at 400 bids/s across
+1,000 auctions, a 30-second PostgreSQL outage, and 20 watchers. If original
+sockets are still open at the confirmed outage, the harness closes them to
+apply a common disconnect condition. Ten watchers try to reconnect immediately.
+The other ten begin 12 seconds after restart is requested so the test can
+observe missed events and replay while bidding continues. The retry interval
+is fixed at 500 ms after an unsuccessful attempt. The browser uses an
+increasing retry interval, so measured times describe the benchmark client.
+
+The first recovered snapshot must match the price and leader at its sequence
+in verified SQL history and cover bids acknowledged before the reconnect
+attempt. The runner records elapsed time from reconnect eligibility, replayed
+gap events, valid snapshots that cover events skipped by replay, duplicate or
+out-of-order frames, and missed live frames through the end of observation.
+Per-watcher cursors, attempt timings and frames, and sampled SQL bid history
+are saved with the standard outage data. The PostgreSQL fault is limited to
+the disposable Compose trial.
+
 ## How to read recovery results
 
 In the viewer trial, restoration of the snapshot proves the viewer knows the latest price and sequence. Historical recovery requires evidence that missed sequences were replayed. Pub/Sub sends ephemeral notifications, while the separate retained Stream supports both archival and, in Streams delivery mode, viewer replay.

@@ -54,7 +54,16 @@ local encoded_response = cjson.encode(outcome)
 local receipt = cjson.encode({bidder_id = bidder, amount_cents = amount, response = outcome})
 local live_message = event and publish == "true" and cjson.encode(event)
 if event then
+    if KEYS[6] then
+        local leaderboard_type = kind(KEYS[6])
+        if leaderboard_type ~= "none" and leaderboard_type ~= "zset" then
+            return response("recovery_required")
+        end
+    end
     append_event(KEYS, event)
+    if KEYS[6] then
+        redis.call("ZADD", KEYS[6], amount, request_id .. ":" .. id)
+    end
     redis.call("HSET", KEYS[1], "sequence", event.sequence, "bid_count", state.bid_count + 1,
         "current_price_cents", amount, "leader_id", bidder)
 end

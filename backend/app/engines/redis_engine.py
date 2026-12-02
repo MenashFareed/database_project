@@ -14,6 +14,7 @@ from .base import EVENT_PAGE_SIZE, MAX_PRICE_CENTS, CreateAuction
 from .postgres_engine import AUCTION_SELECT, EVENT_SELECT, insert_auction
 
 DEADLINES_KEY = "auctions:deadlines"
+LEADERBOARD_KEY = "bids:benchmark:leaderboard"
 ARCHIVE_GROUP = "archive"
 LUA_PATH = Path(__file__).resolve().parents[1] / "lua"
 COMMON_LUA = (LUA_PATH / "common.lua").read_text(encoding="utf-8")
@@ -37,10 +38,11 @@ def stream_event(fields: dict[str, str]) -> dict[str, Any]:
 
 
 class RedisEngine:
-    def __init__(self, pool: AsyncConnectionPool, redis: Redis, event_mode: str = "streams"):
+    def __init__(self, pool: AsyncConnectionPool, redis: Redis, event_mode: str = "streams", *, leaderboard: bool = False):
         self.pool = pool
         self.redis = redis
         self.event_mode = event_mode
+        self.leaderboard = leaderboard
         self._publish = "true" if event_mode == "pubsub" else "false"
         self._create = self._script("create_auction")
         self._activate = self._script("activate_auction")
@@ -152,9 +154,12 @@ class RedisEngine:
     ) -> dict[str, Any]:
         if type(amount_cents) is not int or not 1 <= amount_cents <= MAX_PRICE_CENTS:
             return {"outcome": "invalid_amount", "replayed": False}
+        keys = auction_keys(auction_id)
+        if self.leaderboard:
+            keys += (LEADERBOARD_KEY,)
         result = json.loads(
             await self._bid(
-                keys=auction_keys(auction_id),
+                keys=keys,
                 args=[auction_id, bidder_id, request_id, amount_cents, self._publish],
             )
         )
@@ -162,6 +167,14 @@ class RedisEngine:
             # A missing hash from a known definition is a failure, never a fresh auction.
             result["outcome"] = "recovery_required"
         return result
+
+    async def top_bids(self, limit: int) -> list[dict[str, Any]]:
+        rows = await self.redis.zrevrange(LEADERBOARD_KEY, 0, limit - 1, withscores=True)
+        bids = []
+        for member, score in rows:
+            request_id, auction_id = member.split(":")
+            bids.append({"auction_id": auction_id, "request_id": request_id, "amount_cents": int(score)})
+        return bids
 
     async def events(
         self, auction_id: str, after: int = 0, limit: int = EVENT_PAGE_SIZE

@@ -3,6 +3,7 @@ param(
     [ValidateSet('redis','postgres')][string]$Engine,
     [ValidateRange(1,1000)][int]$Clients,
     [ValidateRange(1,1000)][int[]]$ClientLevels,
+    [ValidateRange(1,1000)][int]$Auctions,
     [ValidateSet('high','low')][string[]]$Contention,
     [ValidateSet('steady','burst')][string]$Traffic,
     [ValidateRange(1,1000)][int]$Repetitions,
@@ -13,16 +14,20 @@ param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')][string]$Label = 'laptop',
     [string]$MachineNotes = '',
     [ValidateRange(0.1,86400000)][double]$P95LimitMs = 250,
+    [ValidateRange(1,16)][int]$Workers = 1,
+    [switch]$MatchedBudget,
     [switch]$Plan
 )
 . "$PSScriptRoot/compose.ps1"
 if ($Clients -and $ClientLevels) { throw 'Choose Clients or ClientLevels, not both.' }
 $commit = git rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Could not identify the experiment checkout.' }
-$flags = @('--preset', $Preset, '--seed', $Seed)
+$flags = @('--preset', $Preset, '--seed', $Seed, '--workers', $Workers)
+if ($MatchedBudget) { $flags += '--matched-budget' }
 if ($Engine) { $flags += @('--engine', $Engine) }
 if ($Clients) { $flags += @('--clients', $Clients) }
 if ($ClientLevels) { $flags += @('--client-levels') + $ClientLevels }
+if ($Auctions) { $flags += @('--auctions', $Auctions) }
 if ($Traffic) { $flags += @('--traffic', $Traffic) }
 if ($Persistence) { $flags += @('--persistence', $Persistence) }
 if ($Repetitions) { $flags += @('--repetitions', $Repetitions) }
@@ -54,7 +59,7 @@ $metadata = [ordered]@{
     host_logical_processors = [Environment]::ProcessorCount
     machine_notes = $MachineNotes
     parameters = $PSBoundParameters
-    generator_workers = 1
+    generator_workers = $Workers
     p95_limit_ms = $P95LimitMs
     result_root = $resultRoot
     status = 'preparing'
@@ -69,6 +74,9 @@ $diff = git diff HEAD --binary
 if ($LASTEXITCODE -ne 0) { throw 'Could not capture source changes.' }
 [IO.File]::WriteAllText((Join-Path (Get-Location) "$resultRoot/source.patch"), (($diff -join "`n") + "`n"), $utf8)
 git ls-files --others --exclude-standard | Set-Content "$resultRoot/untracked-files.txt"
+if ($Workers -gt 1) {
+    Copy-Item -LiteralPath 'benchmarks/locust_workers.py','benchmarks/leaderboard.yml' -Destination $resultRoot
+}
 $failures = @()
 try {
     Invoke-Compose build api redis

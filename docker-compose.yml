@@ -60,6 +60,9 @@ services:
 
   api:
     <<: *app
+    environment:
+      <<: *app-environment
+      BENCHMARK_LEADERBOARD: ${BENCHMARK_LEADERBOARD:-0}
     volumes:
       - processed-results:/app/results/processed
     ports:

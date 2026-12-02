@@ -77,3 +77,26 @@ sequenceDiagram
 A failure before commit leaves the message pending. A failure after commit and before acknowledgement can redeliver a message whose exact payload is already in PostgreSQL. Unique keys and payload comparisons protect the projection from duplicate and conflicting delivery.
 
 Redis hashes bind to an instance run ID. Missing state, unexpected types, a changed run ID, or inconsistent sequence evidence fences the auction. A Redis process that responds to `PING` can still contain auctions marked `recovery_required`. See [Reliability experiments](RELIABILITY.md) for the distinction between recovered history and safe resumption.
+
+## Bid path and operational complexity
+
+| Concern | Redis with PostgreSQL archive | PostgreSQL only |
+| --- | --- | --- |
+| Accepting a bid | FastAPI authenticates the user in SQL. One Lua call checks the Redis receipt and server clock, updates the auction, and appends an ordered event. FastAPI can acknowledge before the archive commits. | FastAPI authenticates the user in SQL. A READ COMMITTED transaction locks the auction row, reads the receipt and a fresh database clock, then commits the accepted bid, projection, event, and receipt before acknowledgement. |
+| Live views | The gateway reads the active Redis state and uses Streams or Pub/Sub. Retained Streams support bounded replay. Pub/Sub recovery starts from a snapshot. | The gateway reads the SQL projection and polls committed events. The same ordered event table supports replay. |
+| Runtime services in the benchmark | API, PostgreSQL, closure worker, Redis, archive worker, and recovery worker. The archive must deduplicate and validate every event, commit SQL, then acknowledge the Stream record. Recovery checks whether Redis state can still be trusted. | API, PostgreSQL, and closure worker. One transaction owns bid history and live state, and the same database handles recovery. |
+| Outage and restart | Live snapshots can survive PostgreSQL downtime, while the SQL authentication step prevents bid acknowledgements in the measured outage. A Redis restart can fence active auctions. | Losing PostgreSQL interrupts snapshots, bids, and SQL event polling. Synchronous WAL recovery restored the acknowledged bids in the measured process-crash runs. |
+
+A scoped source count found 88 nonblank, non-comment lines in the PostgreSQL
+bid method and row-lock helper, and 86 in the Redis bid wrapper and dedicated
+Lua script. The Redis implementation also loads a 126-line shared Lua file
+used by multiple auction operations, plus a 314-line archive module and an
+18-line recovery-check module. These counts describe that source scope. They
+include embedded SQL and exclude the common API, tests, and deployment
+configuration.
+
+The measured latency benefit was largest when bidders competed for one
+auction. Higher acceptance throughput across many auctions also exposed the
+cost of keeping the SQL archive current. The leaderboard test showed a
+smaller read-latency difference at its tested load.
+[Performance and recovery evidence](IMPLEMENTATION_STATUS.md#testing-checklist)
