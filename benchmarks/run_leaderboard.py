@@ -2,14 +2,12 @@
 
 import argparse
 import asyncio
-from collections import defaultdict
 from contextlib import AsyncExitStack
 import gzip
 import heapq
 import json
 from pathlib import Path
 import random
-from statistics import median
 import time
 from uuid import NAMESPACE_URL, uuid5
 
