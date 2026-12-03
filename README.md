@@ -63,6 +63,8 @@ Use `scripts/test.ps1` or `scripts/test.ps1 -Browser` on Windows. The scripts cr
 ## Research workflow
 
 Use the [testing checklist](docs/IMPLEMENTATION_STATUS.md#testing-checklist) to find completed runs, remaining tests, and evidence for the report.
+The [group testing handoff](docs/GROUP_TESTING_HANDOFF.md) summarizes the results, gives the reproduction commands, and explains how to rebuild the evidence ZIP.
+The [report analysis guide](docs/REPORT_ANALYSIS.md) maps each test to its evidence and shows how to regenerate figures from the analysis-ready ZIP.
 
 On Windows, run these commands from the repository root:
 
