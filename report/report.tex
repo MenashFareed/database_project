@@ -4,8 +4,6 @@
 \usepackage{mathptmx}
 \usepackage{amsmath}
 \usepackage{amsfonts}
-\usepackage{chemformula}
-\usepackage{cite}
 \usepackage[colorlinks, linkcolor=black, anchorcolor=black, citecolor=black]{hyperref}
 \usepackage{graphicx}
 \setlength{\parskip}{0.5em}
@@ -16,20 +14,10 @@
 \tableofcontents
 \newpage
 
-\section{Introduction}
+\input{sections_1_2}
 
-These are different types of citations:
-a book citation~\cite{abiteboul1995foundations}, a paper citation~\cite{agrawal1996fast}, and a website citation~\cite{apachespark}. You can also cite a website using a footnote.\footnote{\hyperlink{https://spark.apache.org/}{https://spark.apache.org/}} This is how you can refer to a figure: Figure~\ref{fig:book} shows the cover of a book about databases by Rick Hull et al. You can also refer to a section, e.g., Section~\ref{sec:body}.
-
-\begin{figure}
-    \centering
-    \includegraphics[width=5cm]{book.jpg}
-    \caption{All figures must have a caption similar to this, and they must be referred to in some text in the body of the report.}
-    \label{fig:book}
-\end{figure}
-
-
-\section{Body}\label{sec:body}
+\section{Redis Features in AuctionLab}\label{sec:body}
+% Add the seven feature subsections here or include them with \input.
 
 \section{Conclusion and Future Work}
 
